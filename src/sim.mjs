@@ -1644,7 +1644,7 @@ export class Game {
     this.hype = 3;
     const M = this.P[this.mvp];
     this.P.forEach((p) => {
-      const win = p.t === w, n = p.i % 10, me = p === M, a = me ? 0 : Math.atan2(Math.cos(0.35), Math.sin(0.35)) + 1.15 + ((n - (n > M.i % 10 ? 1 : 0)) / 8) * 3.98, R0 = me ? 0 : 1.5 + (n % 3) * 0.75;
+      const win = p.t === w, n = p.i % 10, me = p === M, a = me ? 0 : Math.atan2(Math.cos(0.35), Math.sin(0.35)) + 1.4 + ((n - (n > M.i % 10 ? 1 : 0)) / 8) * 3, R0 = me ? 0 : 1.6 + (n % 3) * 0.8;
       const tx = win ? Math.cos(a) * R0 : (p.t ? 1 : -1) * (6 + n * 0.8), ty = win ? 1 + Math.sin(a) * R0 * 0.85 : -5.6 + (n % 4) * 0.7, dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy), v = p.act ? 0 : d > 0.25 ? Math.min(win ? 4.6 : 1.5, d * 1.5) : 0;
       p.vx += ((dx / (d || 1)) * v - p.vx) * Math.min(1, dt * 5);
       p.vy += ((dy / (d || 1)) * v - p.vy) * Math.min(1, dt * 5);

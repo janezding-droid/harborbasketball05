@@ -99,6 +99,11 @@ export class Actor {
     mats.Skin = (shared["s" + L.skin + L.tint] ??= std({ map: skins[L.skin], color: L.tint, roughness: 0.46, envMapIntensity: 0.62 }));
     mats.Gear = (shared["g" + t.main + L.alt] ??= std({ map: palette(t, L.alt), roughness: 0.55, envMapIntensity: 0.6, side: T.DoubleSide }));
     mats.Hair = (shared["h" + L.hairCol] ??= std({ color: L.hairCol, roughness: 0.96, normalMap: curls, normalScale: new T.Vector2(1.5, 1.5), envMapIntensity: 0.22, side: T.DoubleSide }));
+    if (L.hair === "HairBuzz") {   // cropped hair sits a few millimetres off the scalp: lift it so skin never pokes through
+      const h = shared["z" + L.hairCol] ??= mats.Hair.clone();
+      h.onBeforeCompile = (x) => { x.vertexShader = x.vertexShader.replace("#include <skinning_vertex>", "#include <skinning_vertex>\n\ttransformed += normalize(objectNormal) * 0.0035;"); };
+      h.customProgramCacheKey = () => "buzz"; mats.HairBuzz = h;
+    }
     if (staff) { mats.Polo = std({ color: staff.shirt, roughness: 0.85, side: T.DoubleSide, envMapIntensity: 0.4 }); mats.Pants = std({ color: staff.pants || "#14161c", roughness: 0.85, side: T.DoubleSide, envMapIntensity: 0.4 }); }
     else {
       const sc = new T.Vector2(0.5, 0.5);
