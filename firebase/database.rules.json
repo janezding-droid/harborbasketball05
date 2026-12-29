@@ -62,7 +62,7 @@
             "time"
           ],
           "$pid": {
-            ".write": "(!data.exists() || newData.child('time').val() >= data.child('time').val()) && (now < 1798281575103 || (newData.child('build').isString() && newData.child('build').val() >= '261224-1839'))",
+            ".write": "!data.exists() || newData.child('time').val() >= data.child('time').val()",
             ".validate": "newData.hasChildren(['name','time','kills','ts']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 16 && newData.child('time').isNumber() && newData.child('time').val() >= 0 && newData.child('time').val() <= 36000"
           }
         }
@@ -92,20 +92,20 @@
     "yinghao": {
       "rooms": {
         "$room": {
-          ".read": "auth != null",
-          ".write": "auth != null && data.child('host').val() === auth.uid",
+          ".read": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460",
+          ".write": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460 && data.child('host').val() === auth.uid",
           "host": {
-            ".write": "auth != null && !data.exists() && newData.val() === auth.uid"
+            ".write": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460 && !data.exists() && newData.val() === auth.uid"
           },
           "size": {
             ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 5"
           },
           "members": {
             "$uid": {
-              ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (!data.exists() && data.parent().parent().child('host').exists() && !data.parent().parent().child('roster').exists()))",
+              ".write": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460 && auth.uid === $uid && (!newData.exists() || (!data.exists() && data.parent().parent().child('host').exists() && !data.parent().parent().child('roster').exists()))",
               ".validate": "newData.hasChildren(['hero','joined'])",
               "hero": {
-                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5"
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 29"
               },
               "joined": {
                 ".validate": "newData.isNumber()"
@@ -123,18 +123,18 @@
           },
           "inputs": {
             "$uid": {
-              ".write": "auth != null && auth.uid === $uid && data.parent().parent().child('members').child($uid).exists()"
+              ".write": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460 && auth.uid === $uid && data.parent().parent().child('members').child($uid).exists()"
             }
           }
         }
       },
       "players": {
-        ".read": "auth != null",
+        ".read": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460",
         ".indexOn": [
           "rating"
         ],
         "$uid": {
-          ".write": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460 && auth.uid === $uid",
           ".validate": "newData.hasChildren(['name','rating','xp','ov','fav','all','ts'])",
           "name": {
             ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
@@ -149,7 +149,7 @@
             ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 99"
           },
           "fav": {
-            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5"
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 29"
           },
           "ts": {
             ".validate": "newData.isNumber()"
@@ -170,12 +170,12 @@
         }
       },
       "heroes": {
-        ".read": "auth != null",
+        ".read": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460",
         "$season": {
           "$size": {
             "$hero": {
-              ".write": "auth != null",
-              ".validate": "$size.matches(/^[1-5]v$/) && $hero.matches(/^[0-5]$/) && newData.hasChildren(['g','w','k','d','s','m']) && newData.child('w').val() <= newData.child('g').val()",
+              ".write": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460",
+              ".validate": "$size.matches(/^[1-5][vc]$/) && $hero.matches(/^([0-9]|[12][0-9])$/) && newData.hasChildren(['g','w','k','d','s','m']) && newData.child('w').val() <= newData.child('g').val()",
               "g": {
                 ".validate": "newData.isNumber() && newData.val() >= (data.exists() ? data.val() : 0) && newData.val() <= (data.exists() ? data.val() : 0) + 2"
               },
@@ -200,29 +200,51 @@
             }
           }
         }
-      }
-    },
-    "yoreystrikeFeedback": {
-      "$pid": {
-        "last": {
-          ".write": "newData.val() === now && (!data.exists() || data.val() <= now - 590000)"
-        },
-        "items": {
-          "$id": {
-            ".write": "!data.exists() && newData.exists() && newData.parent().parent().child('last').val() === now",
-            ".validate": "$pid.length <= 24 && $id.length <= 24 && newData.hasChildren(['type','text','ts']) && newData.child('type').isString() && newData.child('type').val().length <= 12 && newData.child('text').isString() && newData.child('text').val().length >= 5 && newData.child('text').val().length <= 500 && newData.child('ts').val() === now",
-            "name": {
-              ".validate": "newData.isString() && newData.val().length <= 16"
+      },
+      "logs": {
+        "$uid": {
+          ".read": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460",
+          "$slot": {
+            ".write": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460 && auth.uid === $uid && newData.exists() && (!data.exists() || newData.child('ts').val() > data.child('ts').val() || (newData.child('ts').val() === data.child('ts').val() && data.child('e').val() === 0))",
+            ".validate": "$slot.matches(/^([0-9]|[1-5][0-9])$/) && newData.hasChildren(['ts','e','d'])",
+            "ts": {
+              ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 86400000"
             },
-            "info": {
-              ".validate": "newData.isString() && newData.val().length <= 300"
+            "e": {
+              ".validate": "newData.val() === 0 || newData.val() === 1"
             },
-            "type": {},
-            "text": {},
-            "ts": {},
+            "d": {
+              ".validate": "newData.isString() && newData.val().length <= 5000"
+            },
             "$other": {
               ".validate": false
             }
+          }
+        }
+      },
+      "pass": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && newData.exists()",
+          ".validate": "newData.isNumber() && newData.val() >= 460 && newData.val() <= 100000 && newData.val() >= (data.exists() ? data.val() : 0)"
+        }
+      },
+      "saves": {
+        "$uid": {
+          ".read": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460 && auth.uid === $uid",
+          ".write": "auth != null && root.child('yinghao/pass').child(auth.uid).val() >= 460 && auth.uid === $uid && newData.exists()",
+          ".validate": "newData.hasChildren(['rev','ts','d'])",
+          "rev": {
+            ".validate": "newData.isNumber() && newData.val() === (data.exists() ? data.val() + 1 : 1)"
+          },
+          "ts": {
+            ".validate": "newData.isNumber() && newData.val() <= now + 86400000"
+          },
+          "d": {
+            ".validate": "newData.isString() && newData.val().length <= 60000"
+          },
+          "$other": {
+            ".validate": false
           }
         }
       }
