@@ -15,6 +15,22 @@
     hoop() { const D = F.debug; D.cam.position.set(9.6, 2.2, 3.4); D.cam.lookAt(13, 3.1, 0); D.cam.updateMatrixWorld(); D.r.render(D.scene, D.cam); return ""; },
   };
   Object.assign(window.S, {
+    playtv() { start(); F.setView("tv", true); window.PT = { inView: 0, frames: 0, want: 0, stuck: 0, s: 7, dirKey: null, until: 0, shoot: -1, i: 0 }; return "ok"; },
+    playtest() { start(); F.setView("fp", true); window.PT = { inView: 0, frames: 0, want: 0, stuck: 0, s: 7, dirKey: null, until: 0, shoot: -1, i: 0 }; return "ok"; },
+    progs() { const r = F.debug.r, out = []; for (let k = 0; k < 4; k++) { go(1); out.push(r.info.programs.length + "/" + r.info.memory.geometries + "/" + r.info.memory.textures); } return out.join(" "); },
+    pt2() { return S.pt(); },
+    pt() {
+      const g = F.g, K = F.keys, P = window.PT, R = () => ((P.s = (P.s * 16807) % 2147483647) / 2147483647);
+      for (let n = 0; n < 30 * 8; n++, P.i++) {
+        const i = P.i, t = i / 30; if (t > P.until) { if (P.dirKey) K[P.dirKey] = false; P.dirKey = ["KeyW", "KeyW", "KeyA", "KeyD", null, "KeyW"][Math.floor(R() * 6)]; if (P.dirKey) K[P.dirKey] = true; P.until = t + 0.6 + R() * 1.4; }
+        if (g.owner === g.u && P.shoot < 0 && R() < 0.02) { F.press("shoot", true); P.shoot = i; } if (P.shoot >= 0 && i - P.shoot === 16) { F.press("shoot", false); P.shoot = -1; }
+        if (g.owner !== g.u && g.off === g.u.t && R() < 0.004) { F.press("pass", true); F.press("pass", false); }
+        go(1 / 30);
+        if (g.u.on && g.phase === "live") { P.frames++; const b = g.ball, sc = F.screenAt(b.x, Math.max(0.3, b.z), b.y); if (g.owner === g.u || (!sc.behind && sc.x > 0 && sc.x < innerWidth && sc.y > 0 && sc.y < innerHeight)) P.inView++; if (P.dirKey) { P.want++; if (Math.hypot(g.u.vx, g.u.vy) < 0.8) P.stuck++; } }
+      }
+      return JSON.stringify({ frames: P.frames, ballInView: (P.inView / Math.max(1, P.frames)).toFixed(2), stuck: (P.stuck / Math.max(1, P.want)).toFixed(2), score: g.score, phase: g.phase, own: g.owner === g.u });
+    },
+    hudshot() { const g = F.g; document.getElementById("film")?.remove(); F.look.yaw += 2.4; F.look.live = true; go(0.3); return ""; },
     hub() { localStorage.removeItem("five05"); document.getElementById("career").click(); document.getElementById("ok").click(); return document.getElementById("overlay").innerText.slice(0, 160).replace(/\n/g, " "); },
     hubsim() { for (let i = 0; i < 6; i++) document.getElementById("sim").click(), document.getElementById("ok")?.click(); return document.getElementById("overlay").innerText.slice(0, 200).replace(/\n/g, " "); },
     hubplay() { document.getElementById("length").value = "1"; document.getElementById("go").click(); go(0.5); return JSON.stringify({ away: F.g.away, on: F.g.u.on, c: F.g.c.role }); },

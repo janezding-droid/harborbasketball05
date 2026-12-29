@@ -177,7 +177,7 @@ export class Game {
   }
   mark(n, why) {
     if (why) {
-      this.flash("grade", (n > 0 ? "+" : "") + n + "　" + why);
+      this.flash("grade", (n > 0 ? "+" : "") + Math.round(n * 10) / 10 + "　" + why);
       this.chem = cl(this.chem + n * 1.4, 0, 100);
     }
     this.grade = cl(this.grade + n, 0, Math.max(28, 100 - 4 * this.strikes));
@@ -1420,10 +1420,17 @@ export class Game {
     for (let m of this.A)
       if (m !== p && !(p.post > 0 && m.t !== p.t)) {
         let d = D(m, p);
+        // spacing between teammates is an AI habit: a person steering is only held off by bodies, and slides along them
         let radius =
-          p.t === m.t && !dead && !this.phase.startsWith("free") ? 2.05 : 0.86;
+          p.t === m.t && !dead && !this.phase.startsWith("free") && !manual ? 2.05 : manual ? 0.7 : 0.86;
         if (d < radius && d > 0.001) {
           if (d < 0.76) p.brace = 0.23;
+          if (manual) {
+            const nx = (p.x - m.x) / d, ny = (p.y - m.y) / d, into = x * nx + y * ny;
+            if (into < 0) { x -= into * nx * 0.9; y -= into * ny * 0.9; if (into < -1.2) { p.blockBy = m.i; p.blockAt = this.now; } }
+            const f = (radius - d) * 4; x += nx * f; y += ny * f;
+            continue;
+          }
           let f = ((radius - d) * (d < 0.8 ? 10 : 2.65)) / d;
           x += (p.x - m.x) * f;
           y += (p.y - m.y) * f;

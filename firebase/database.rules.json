@@ -249,6 +249,31 @@
         }
       }
     },
+    "yoreystrikeFeedback": {
+      "$pid": {
+        "last": {
+          ".write": "newData.val() === now && (!data.exists() || data.val() <= now - 590000)"
+        },
+        "items": {
+          "$id": {
+            ".write": "!data.exists() && newData.exists() && newData.parent().parent().child('last').val() === now",
+            ".validate": "$pid.length <= 24 && $id.length <= 24 && newData.hasChildren(['type','text','ts']) && newData.child('type').isString() && newData.child('type').val().length <= 12 && newData.child('text').isString() && newData.child('text').val().length >= 5 && newData.child('text').val().length <= 500 && newData.child('ts').val() === now",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 16"
+            },
+            "info": {
+              ".validate": "newData.isString() && newData.val().length <= 300"
+            },
+            "type": {},
+            "text": {},
+            "ts": {},
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      }
+    },
     "harborleague": {
       "open": {
         ".read": "auth != null",

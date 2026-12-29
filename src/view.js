@@ -174,13 +174,14 @@ function firstPerson(game, dt, aspect) {
   // head-up handling: straighten the hunch for the eyes' sake, so the hands and the ball come out in front instead of under the chin
   const S = a.b.Spine, hp = a.b.Hips.getWorldPosition(tmp2), nk = a.b.Neck.getWorldPosition(tmp), fx = Math.sin(u.face), fz = Math.cos(u.face), lean = Math.atan2((nk.x - hp.x) * fx + (nk.z - hp.z) * fz, nk.y - hp.y);
   if (S && lean > 0.12) { const th = Math.min(0.95, (lean - 0.05) * 1.05); fpq.setFromAxisAngle(fpa.set(-fz, 0, fx), th); S.parent.getWorldQuaternion(fpq2); S.quaternion.premultiply(fpq3.copy(fpq2).invert().multiply(fpq).multiply(fpq2)); S.updateWorldMatrix(false, true); }
-  const H = a.b.Neck; H.scale.setScalar(1); H.updateWorldMatrix(false, true); H.getWorldPosition(tmp);
-  const k = a.k, cy = Math.cos(fpv.yaw), sy = Math.sin(fpv.yaw); // eyes above the neck: you see your chest, arms and the ball, like looking down for real
-  const back = 0.025; tmp.x -= sy * back * k; tmp.z -= cy * back * k; tmp.y += 0.18 * k;
-  if (!fpv.live || tmp.distanceTo(fpv.eye) > 1.2) fpv.eye.copy(tmp); else { const f = 1 - Math.exp(-dt * 30), fy = 1 - Math.exp(-dt * 14 / fpv.bob); fpv.eye.x += (tmp.x - fpv.eye.x) * f; fpv.eye.z += (tmp.z - fpv.eye.z) * f; fpv.eye.y += (tmp.y - fpv.eye.y) * fy; }
+  const H = a.b.Neck; H.scale.setScalar(1); H.updateWorldMatrix(false, true);
+  // a steady eye: it rides the body, not the swaying head, so the picture never wobbles; jumps still lift it
+  const k = a.k, cy = Math.cos(fpv.yaw), sy = Math.sin(fpv.yaw), tall = u.h * 0.935 + (u.lift || 0) + (u.act?.gone ? 0.25 : 0);
+  tmp.set(u.x + sy * 0.06, tall, u.y + cy * 0.06);
+  if (!fpv.live || tmp.distanceTo(fpv.eye) > 1.2) fpv.eye.copy(tmp); else { const f = 1 - Math.exp(-dt * 22), fy = 1 - Math.exp(-dt * 10); fpv.eye.x += (tmp.x - fpv.eye.x) * f; fpv.eye.z += (tmp.z - fpv.eye.z) * f; fpv.eye.y += (tmp.y - fpv.eye.y) * fy; }
   fpv.live = true; H.scale.setScalar(0.001); H.updateWorldMatrix(false, true); headless = a;
   const cp2 = Math.cos(fpv.pitch); cam.position.copy(fpv.eye); tmp2.set(fpv.eye.x + sy * cp2, fpv.eye.y + Math.sin(fpv.pitch), fpv.eye.z + cy * cp2); cam.lookAt(tmp2);
-  if (C.shake > 0.002) { cam.rotation.z += Math.sin(performance.now() * 0.095) * C.shake * 0.02; C.shake *= Math.exp(-dt * 5.5); }
+  C.shake *= Math.exp(-dt * 5.5); // no camera shake in first person: it only makes you lose the floor
   // lens shift: the horizon sits in the upper third, so the floor, the hands and the ball fill the lower frame
   const fov = aspect < 1 ? 98 : aspect < 1.5 ? 92 : 88, W = r.lastW, Hh = r.lastH; if (Math.abs(cam.fov - fov) > 0.01 || cam.near !== 0.04 || !cam.view || cam.view.fullHeight !== Math.round(Hh * 1.32)) { cam.fov = fov; cam.near = 0.04; cam.aspect = W / Math.round(Hh * 1.32); cam.setViewOffset(W, Math.round(Hh * 1.32), 0, Math.round(Hh * 0.32), W, Hh); cam.updateProjectionMatrix(); }
   C.p.copy(cam.position); C.l.copy(tmp2); C.fov = fov; C.cut = true; cam.updateMatrixWorld(); return true;
@@ -214,6 +215,7 @@ function direct(game, dt, menu, fx, aspect) {
   if (Math.abs(cam.fov - C.fov) > 0.01 || cam.near !== 0.08 || cam.view?.enabled) { cam.fov = C.fov; cam.near = 0.08; cam.aspect = r.lastW / r.lastH; cam.clearViewOffset(); cam.updateProjectionMatrix(); }
   cam.updateMatrixWorld();
 }
+export function screenAt(x, y, z) { const v = new V3(x, y, z).applyMatrix4(cam.matrixWorldInverse), behind = v.z > 0; v.applyMatrix4(cam.projectionMatrix); return { x: (v.x + 1) * 0.5 * r.lastW, y: (1 - v.y) * 0.5 * r.lastH, behind, cx: v.x, cy: v.y }; }
 export function project(p) { const v = new V3(p.x, p.h * 0.72 + (p.lift || 0), p.y).project(cam); return [(v.x + 1) * 0.5 * r.lastW, (1 - v.y) * 0.5 * r.lastH]; }
 // ------------------------------------------------------------------ officials
 function official(a, game, dt, n) {

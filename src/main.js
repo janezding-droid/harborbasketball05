@@ -3,7 +3,7 @@ import { Game, teams, pos } from "./sim.mjs";
 import { newLeague, fixture, devFixture, advance, rollover, table, divOf, DIVNAME, ROLES, ladder, quickLine, rival, ovr, rng, devName } from "./league.mjs";
 import { TEAM } from "./actors.js";
 import { net, connect, listRooms, createRoom, joinRoom, sit, watchRoom, stopWatch, setLen, leave, hostStart, hostSend, hostEnd, clientStart, clientFrame, sendInput, sendEvent, clientStop, seatPlayer, VER } from "./net.js";
-import { render, clear, replace, project, gfx, shake, cut, boards, ready, stats as gpu, debug, fpv as look } from "./view.js";
+import { render, clear, replace, project, gfx, shake, cut, boards, ready, stats as gpu, debug, fpv as look, screenAt } from "./view.js";
 import { sfx, unlock, crowd as murmur, setMuted } from "./audio.js";
 const $ = (id) => document.getElementById(id),
   ov = $("overlay"),
@@ -131,7 +131,7 @@ function restore(m) {
   resume();
 }
 // ------------------------------------------------------------------ the director: slow motion, replays, reels
-const cine = $("cine"), prefs = { replay: true, slow: true, mute: false };
+const cine = $("cine"), prefs = { replay: true, slow: true, mute: false, follow: true };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem("five05.prefs") || "{}")); } catch {}
 setMuted(prefs.mute);
 const savePrefs = () => { try { localStorage.setItem("five05.prefs", JSON.stringify(prefs)); } catch {} };
@@ -332,9 +332,9 @@ function netPress(k, on) { // a guest only reports buttons; the host decides wha
 }
 function settings(back) {
   const opt = (id, on, t) => button(id, t + "　" + (on ? "開" : "關"), on), q = gfx.fixed ? gfx.q : "auto", set = (v) => { gfx.fixed = v !== "auto"; if (gfx.fixed) gfx.q = v; try { localStorage.setItem("five05.gfx", v); } catch {} settings(back); };
-  page("<h2>設定</h2><div class=panel>畫質<div class=row>" + [["auto", "自動"], [2, "高"], [1, "中"], [0, "省電"]].map(([v, n]) => button("q" + v, n, q === v)).join("") + "</div><p>高畫質含地板倒影與近景模型。自動模式在持續低於 30 fps 時會降一級。</p></div><div class=panel>演出<div class=row>" + opt("sReplay", prefs.replay, "死球自動重播") + opt("sSlow", prefs.slow, "關鍵慢動作") + opt("sSound", !prefs.mute, "音效") + "</div></div>" + button("back", "返回", true), {
+  page("<h2>設定</h2><div class=panel>畫質<div class=row>" + [["auto", "自動"], [2, "高"], [1, "中"], [0, "省電"]].map(([v, n]) => button("q" + v, n, q === v)).join("") + "</div><p>高畫質含地板倒影與近景模型。自動模式在持續低於 30 fps 時會降一級。</p></div><div class=panel>演出<div class=row>" + opt("sReplay", prefs.replay, "死球自動重播") + opt("sFollow", prefs.follow, "第一人稱自動追球") + opt("sSlow", prefs.slow, "關鍵慢動作") + opt("sSound", !prefs.mute, "音效") + "</div></div>" + button("back", "返回", true), {
     back, qauto: () => set("auto"), q2: () => set(2), q1: () => set(1), q0: () => set(0),
-    sReplay: () => { prefs.replay = !prefs.replay; savePrefs(); settings(back); }, sSlow: () => { prefs.slow = !prefs.slow; savePrefs(); settings(back); }, sSound: () => { prefs.mute = !prefs.mute; setMuted(prefs.mute); savePrefs(); settings(back); },
+    sReplay: () => { prefs.replay = !prefs.replay; savePrefs(); settings(back); }, sFollow: () => { prefs.follow = !prefs.follow; savePrefs(); settings(back); }, sSlow: () => { prefs.slow = !prefs.slow; savePrefs(); settings(back); }, sSound: () => { prefs.mute = !prefs.mute; setMuted(prefs.mute); savePrefs(); settings(back); },
   });
 }
 function models() {
@@ -909,13 +909,47 @@ function faceCourt(to) { // turn the head toward the play: the ball, or our bask
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const anyKey = () => ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown"].some((k) => keys[k]) || Math.hypot(joy[0], joy[1]) > 0.2 || Math.hypot(pad.x, pad.y) > 0.2;
 function turn(dx, dy) { look.yaw = wrapA(look.yaw - dx); look.pitch = Math.max(-1.25, Math.min(0.95, look.pitch - dy)); lookAt = g.now; }
-function steer(dt) { // light assist: square up on shots and free throws, drift toward the ball when the player leaves the view alone
+function steer(dt) { // the view follows the play by itself; a hand on the mouse or screen pauses it for a moment
   const u = g.u; if (view !== "fp" || !u.on || frozen) return;
-  const rimP = { x: g.dir(u.t) * 12.45, y: 0 }, shooting = u.act?.shot || (g.phase === "free" && g.ft === u) || (charge !== null && g.owner === u);
-  const to = shooting ? rimP : g.phase === "dead" && g.inbound === u ? { x: 0, y: 0 } : g.now - lookAt > 2.6 && g.owner !== u && Math.hypot(g.input?.x || 0, g.input?.y || 0) < 0.2 && !anyKey() ? g.ball : null; if (!to) return;
-  const want = Math.atan2(to.x - u.x, to.y - u.y), k = Math.min(1, dt * (shooting ? 7 : 1.3)); look.yaw = wrapA(look.yaw + wrapA(want - look.yaw) * k);
-  if (shooting) { const d = Math.hypot(to.x - u.x, to.y - u.y) || 1; look.pitch += (Math.atan2(3.05 - u.h * 0.94, d) * 0.8 - look.pitch) * k; }
+  const rimP = { x: g.dir(u.t) * 12.45, y: 0 }, mine = g.owner === u, shooting = u.act?.shot || (g.phase === "free" && g.ft === u) || (charge !== null && mine);
+  const idle = g.now - lookAt > (shooting ? 0 : 1.1);
+  if (!shooting && (!prefs.follow || !idle)) return;
+  let to, rate;
+  if (shooting) { to = rimP; rate = 8; }
+  else if (g.phase === "dead" && g.inbound === u) { to = { x: 0, y: 0 }; rate = 3; }
+  else if (mine) { // with the ball: face your basket, but keep the closest defender in the corner of the eye
+    to = rimP; rate = 2.4;
+  } else if (g.fly?.kind === "shot" || g.phase === "air" || g.phase === "board") { to = g.ball; rate = 4.5; }
+  else { // without it: the ball, nudged toward your own man on defense so you see both
+    const m = g.off !== u.t && g.match ? g.match(u) : null, b = g.ball; to = m && D2(m, u) < 7 ? { x: b.x * 0.7 + m.x * 0.3, y: b.y * 0.7 + m.y * 0.3 } : b; rate = 3.4;
+  }
+  const want = Math.atan2(to.x - u.x, to.y - u.y), k = Math.min(1, dt * rate); look.yaw = wrapA(look.yaw + wrapA(want - look.yaw) * k);
+  const d = Math.hypot(to.x - u.x, to.y - u.y) || 1, high = shooting ? Math.atan2(3.05 - u.h * 0.94, d) * 0.8 : g.ball.z > 2.6 && !mine ? Math.atan2(g.ball.z - u.h * 0.94, d) * 0.6 : -0.2;
+  look.pitch += (high - look.pitch) * Math.min(1, dt * (shooting ? 8 : 2.5));
 }
+const D2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// ---------------------------------------------------------------- first-person HUD: who is where, where the ball is, what to press
+const marks = [...Array(10)].map(() => { const e = document.createElement("div"); e.className = "mk"; e.hidden = true; $("hud").append(e); return e; }), ballMark = (() => { const e = document.createElement("div"); e.id = "ballmk"; e.hidden = true; $("hud").append(e); return e; })(), bumpMark = (() => { const e = document.createElement("div"); e.id = "bumpmk"; e.hidden = true; $("hud").append(e); return e; })();
+function edge(sc, el, text) { // put a marker on screen, or pin it to the edge with an arrow when it is out of view
+  const W = innerWidth, H = innerHeight, m = 46; let x = sc.x, y = sc.y, out = sc.behind || x < m || x > W - m || y < m || y > H - m;
+  if (out) { let dx = sc.cx, dy = -sc.cy; if (sc.behind) { dx = -dx; dy = -dy; if (Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05) dy = 1; } const a = Math.atan2(dy, dx), cx = W / 2, cy = H / 2, s = Math.min((W / 2 - m) / Math.abs(Math.cos(a) || 1e-6), (H / 2 - m) / Math.abs(Math.sin(a) || 1e-6)); x = cx + Math.cos(a) * s; y = cy + Math.sin(a) * s; el.style.setProperty("--a", a + "rad"); }
+  el.classList.toggle("out", out); el.style.transform = "translate(" + Math.round(x) + "px," + Math.round(y) + "px)"; if (el.textContent !== text) el.textContent = text; el.hidden = false;
+}
+function fpHud() {
+  const on = view === "fp" && look.on && !frozen, u = g.u;
+  if (!on) { marks.forEach((e) => (e.hidden = true)); ballMark.hidden = bumpMark.hidden = true; $("prompt").hidden = true; return; }
+  const guard = g.off !== u.t && g.match ? g.match(u) : null;
+  g.A.filter((p) => p !== u).slice(0, 10).forEach((p, i) => { const e = marks[i], sc = screenAt(p.x, p.h + 0.32 + (p.lift || 0), p.y); e.className = "mk t" + (p.t === u.t ? "m" : "o") + (p === g.owner ? " ball" : "") + (p === guard ? " man" : ""); edge(sc, e, "#" + jersey(p)); if (sc.behind && p.t === u.t && p !== g.owner) e.hidden = true; });
+  for (let i = g.A.length - 1; i < 10; i++) marks[i].hidden = true;
+  const b = g.ball, held = g.owner === u, bs = screenAt(b.x, Math.max(0.3, b.z), b.y); if (held) ballMark.hidden = true; else edge(bs, ballMark, g.owner ? "球 · #" + jersey(g.owner) : "球");
+  const bump = u.blockAt > g.now - 0.6 ? g.P[u.blockBy] : null; if (bump) { edge(screenAt(bump.x, 1.2, bump.y), bumpMark, "被 #" + jersey(bump) + " 擋住"); } else bumpMark.hidden = true;
+  const T = touch, own = held || (g.phase === "free" && g.ft === u), att = g.off === u.t;
+  $("prompt").hidden = false;
+  $("prompt").innerHTML = own ? (T ? "按住<b>投籃</b>到綠區放開　<b>傳球</b> 給準星附近隊友　<b>花式</b> 運球過人" : "按住 <b>空白</b> 投籃、綠區放開　<b>E</b> 傳給準星附近隊友　<b>Shift</b> 運球花式　<b>Q</b> 背打")
+    : att ? (T ? "<b>要球</b> 跟持球隊友要球　<b>空切</b> 衝向籃下" : "<b>E</b> 要球　<b>空白</b> 空切　<b>Q</b> 幫隊友掩護")
+    : (T ? "<b>防守</b> 壓低貼人　<b>抄截</b>　<b>封阻</b>" : "<b>F</b> 壓低貼防（" + (guard ? "你的人 #" + jersey(guard) : "盯人") + "）　<b>Q</b> 抄截　<b>空白</b> 封阻");
+}
+
 const canvasEl = () => document.querySelector("canvas");
 document.addEventListener("mousemove", (e) => { if (document.pointerLockElement && view === "fp" && !frozen) turn(e.movementX * sens, e.movementY * sens); });
 document.addEventListener("pointerdown", (e) => { if (e.target === canvasEl() && e.pointerType === "mouse" && view === "fp" && !frozen && !menu && !document.pointerLockElement) canvasEl().requestPointerLock?.(); });
@@ -1238,6 +1272,7 @@ function tick(now) {
     if (now - paint > 80 || charge !== null) { update(); paint = now; }
   }
   if (!frozen || menu) render(g, dt * (menu ? 1 : g.speed) * scale, menu, fx, dt);
+  if (!menu) fpHud();
 }
 
 function guestTick(now, dt) {
@@ -1247,7 +1282,7 @@ function guestTick(now, dt) {
     sendInput(inp, fp ? look.yaw : undefined); const was = g.u.on; clientFrame(dt); if (was !== g.u.on && g.u.on) faceCourt();
     listen(dt); if (now - paint > 80 || charge !== null) { update(); paint = now; }
   }
-  render(g, dt, false, null, dt);
+  render(g, dt, false, null, dt); fpHud();
 }
 let portrait = false;
 function viewport() {
@@ -1300,5 +1335,5 @@ document.addEventListener("visibilitychange", () => {
 viewport();
 ready.catch(() => {}).then(() => { home(); requestAnimationFrame(loop); });
 // Hooks for automated checks; harmless in play.
-window.__five = { get g() { return g; }, set g(v) { g = v; }, tick, gfx, gpu, debug, render, get tape() { return tape; }, get state() { return { menu, frozen, done, review: !!review, finale: finale && finale.t, queued }; }, finish, playReel, resume, setView, look, net, keys, press, stop() { halted = true; }, go() { if (halted) { halted = false; last = performance.now(); requestAnimationFrame(loop); } } };
+window.__five = { get g() { return g; }, set g(v) { g = v; }, tick, gfx, gpu, debug, render, get tape() { return tape; }, get state() { return { menu, frozen, done, review: !!review, finale: finale && finale.t, queued }; }, finish, playReel, resume, setView, look, net, keys, press, screenAt, stop() { halted = true; }, go() { if (halted) { halted = false; last = performance.now(); requestAnimationFrame(loop); } } };
 
