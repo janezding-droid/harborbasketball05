@@ -166,6 +166,25 @@ function ballOf(a, game, p) { // the hand that owns the ball decides where it is
 }
 // ------------------------------------------------------------------ camera
 const C = { p: new V3(16, 8, 14), l: new V3(3, 1, 0), fov: 40, shake: 0, cut: true }, cp = new V3(), cl = new V3();
+// first person: main.js steers yaw and pitch, the camera rides the player's own head
+export const fpv = { fp: false, yaw: 0, pitch: -0.14, eye: new V3(), live: false, bob: 1 };
+let headless = null; const fpq = new T.Quaternion(), fpq2 = new T.Quaternion(), fpq3 = new T.Quaternion(), fpa = new V3();
+function firstPerson(game, dt, aspect) {
+  const u = game.u, a = actors[u.i]; if (!a || a.guest || !a.b.Head) return false;
+  // head-up handling: straighten the hunch for the eyes' sake, so the hands and the ball come out in front instead of under the chin
+  const S = a.b.Spine, hp = a.b.Hips.getWorldPosition(tmp2), nk = a.b.Neck.getWorldPosition(tmp), fx = Math.sin(u.face), fz = Math.cos(u.face), lean = Math.atan2((nk.x - hp.x) * fx + (nk.z - hp.z) * fz, nk.y - hp.y);
+  if (S && lean > 0.12) { const th = Math.min(0.95, (lean - 0.05) * 1.05); fpq.setFromAxisAngle(fpa.set(-fz, 0, fx), th); S.parent.getWorldQuaternion(fpq2); S.quaternion.premultiply(fpq3.copy(fpq2).invert().multiply(fpq).multiply(fpq2)); S.updateWorldMatrix(false, true); }
+  const H = a.b.Neck; H.scale.setScalar(1); H.updateWorldMatrix(false, true); H.getWorldPosition(tmp);
+  const k = a.k, cy = Math.cos(fpv.yaw), sy = Math.sin(fpv.yaw); // eyes above the neck: you see your chest, arms and the ball, like looking down for real
+  const back = 0.025; tmp.x -= sy * back * k; tmp.z -= cy * back * k; tmp.y += 0.18 * k;
+  if (!fpv.live || tmp.distanceTo(fpv.eye) > 1.2) fpv.eye.copy(tmp); else { const f = 1 - Math.exp(-dt * 30), fy = 1 - Math.exp(-dt * 14 / fpv.bob); fpv.eye.x += (tmp.x - fpv.eye.x) * f; fpv.eye.z += (tmp.z - fpv.eye.z) * f; fpv.eye.y += (tmp.y - fpv.eye.y) * fy; }
+  fpv.live = true; H.scale.setScalar(0.001); H.updateWorldMatrix(false, true); headless = a;
+  const cp2 = Math.cos(fpv.pitch); cam.position.copy(fpv.eye); tmp2.set(fpv.eye.x + sy * cp2, fpv.eye.y + Math.sin(fpv.pitch), fpv.eye.z + cy * cp2); cam.lookAt(tmp2);
+  if (C.shake > 0.002) { cam.rotation.z += Math.sin(performance.now() * 0.095) * C.shake * 0.02; C.shake *= Math.exp(-dt * 5.5); }
+  // lens shift: the horizon sits in the upper third, so the floor, the hands and the ball fill the lower frame
+  const fov = aspect < 1 ? 98 : aspect < 1.5 ? 92 : 88, W = r.lastW, Hh = r.lastH; if (Math.abs(cam.fov - fov) > 0.01 || cam.near !== 0.04 || !cam.view || cam.view.fullHeight !== Math.round(Hh * 1.32)) { cam.fov = fov; cam.near = 0.04; cam.aspect = W / Math.round(Hh * 1.32); cam.setViewOffset(W, Math.round(Hh * 1.32), 0, Math.round(Hh * 0.32), W, Hh); cam.updateProjectionMatrix(); }
+  C.p.copy(cam.position); C.l.copy(tmp2); C.fov = fov; C.cut = true; cam.updateMatrixWorld(); return true;
+}
 export function shake(a) { C.shake = Math.max(C.shake, a); }
 export function cut() { C.cut = true; }
 const focus = { x: 0, z: 0 };
@@ -192,7 +211,7 @@ function direct(game, dt, menu, fx, aspect) {
   }
   if (C.cut) { C.p.copy(cp); C.l.copy(cl); C.fov = fov; C.cut = false; } else { const k = 1 - Math.exp(-dt * ease); C.p.lerp(cp, k); C.l.lerp(cl, k); C.fov += (fov - C.fov) * k; }
   cam.position.copy(C.p); cam.lookAt(C.l); if (C.shake > 0.002) { const n = performance.now() * 0.05; cam.position.x += Math.sin(n * 1.7) * C.shake * 0.12; cam.position.y += Math.sin(n * 2.3) * C.shake * 0.10; cam.rotation.z += Math.sin(n * 1.9) * C.shake * 0.012; C.shake *= Math.exp(-dt * 5.5); }
-  if (Math.abs(cam.fov - C.fov) > 0.01) { cam.fov = C.fov; cam.updateProjectionMatrix(); }
+  if (Math.abs(cam.fov - C.fov) > 0.01 || cam.near !== 0.08 || cam.view?.enabled) { cam.fov = C.fov; cam.near = 0.08; cam.aspect = r.lastW / r.lastH; cam.clearViewOffset(); cam.updateProjectionMatrix(); }
   cam.updateMatrixWorld();
 }
 export function project(p) { const v = new V3(p.x, p.h * 0.72 + (p.lift || 0), p.y).project(cam); return [(v.x + 1) * 0.5 * r.lastW, (1 - v.y) * 0.5 * r.lastH]; }
@@ -213,7 +232,7 @@ export function boards(text, a, b) { if (banner === text) return; banner = text;
 export function render(game, dt, menu = false, fx = null, rdt = dt) {
   const W = r.domElement.clientWidth, H = r.domElement.clientHeight; if (!W || !H || lost) return; frame++;
   const aspect = W / H; if (cam.aspect !== aspect || W !== r.lastW || H !== r.lastH || gfx.q !== r.lastQ) {
-    r.lastW = W; r.lastH = H; r.lastQ = gfx.q; cam.aspect = aspect; cam.updateProjectionMatrix(); r.setPixelRatio(Math.min([1, 1.35, 1.75][gfx.q], devicePixelRatio || 1, Math.sqrt([0.95e6, 1.7e6, 3.4e6][gfx.q] / (W * H)))); r.setSize(W, H, false);
+    r.lastW = W; r.lastH = H; r.lastQ = gfx.q; cam.aspect = aspect; cam.clearViewOffset(); cam.updateProjectionMatrix(); r.setPixelRatio(Math.min([1, 1.35, 1.75][gfx.q], devicePixelRatio || 1, Math.sqrt([0.95e6, 1.7e6, 3.4e6][gfx.q] / (W * H)))); r.setSize(W, H, false);
     const ms = [1024, 1536, 2048][gfx.q]; if (key.shadow.mapSize.x !== ms) { key.shadow.mapSize.set(ms, ms); key.shadow.map?.dispose(); key.shadow.map = null; } mirror.rt?.dispose(); mirror.rt = null; mirror.on.value = 0;
     if (gfx.q > 1) { const k = r.getPixelRatio() * 0.5; mirror.rt = new T.WebGLRenderTarget(Math.max(2, W * k | 0), Math.max(2, H * k | 0), { generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, type: T.HalfFloatType }); mirror.tex.value = mirror.rt.texture; mirror.on.value = 1; }
   }
@@ -237,6 +256,8 @@ export function render(game, dt, menu = false, fx = null, rdt = dt) {
     for (const S of ["Left", "Right"]) { a.foot(S, tmp); const h = Math.max(0, tmp.y - 0.05 * a.k); blob(tmp.x - Math.sin(p.face) * 0.045, tmp.z - Math.cos(p.face) * 0.045, 0.26 + h * 0.5, 0.42 + h * 0.5, p.face, 0.78 * Math.exp(-h * 6.5)); }
     a.b.Hips.getWorldPosition(tmp); blob(tmp.x, tmp.z, 0.95, 0.95, 0, 0.34 * Math.exp(-Math.max(0, tmp.y - a.k * 1.0) * 1.1));
   }
+  if (headless) { headless.b.Neck.scale.setScalar(1); headless.b.Neck.updateWorldMatrix(false, true); headless = null; }
+  const fp = fpv.fp && !menu && !fx?.finale && !game.replaying && u.on && firstPerson(game, rdt, aspect); if (!fp) fpv.live = false; fpv.on = !!fp;
   // ball: follow the carrier's hand, blend across every hand-over
   let held = null; if (carrier && actors[carrier.i] && ballOf(actors[carrier.i], game, carrier)) { held = carrier; tmp.copy(sock); } else tmp.set(b.x, b.z, b.y);
   const f = game.fly; if (f?.kind === "shot" && f.p.act && f.f < 1 && /dunk|tomahawk|windmill|putback/.test(f.p.act.k) && !f.block) { const h = actors[f.p.i].b?.RightHand; if (h) { h.getWorldPosition(tmp2); const x = game.dir(f.p.t) * 12.45; tmp2.set(x + (tmp2.x - x) * 0.4, 3.12 - f.f * 0.1, tmp2.z * 0.4); tmp.lerp(tmp2, 1 - f.f); } }
@@ -260,7 +281,7 @@ export function render(game, dt, menu = false, fx = null, rdt = dt) {
   // extras
   extras.forEach((a, i) => { if (a.ref !== undefined) return official(a, game, rdt, a.ref); if (a.photo) { a.snap -= rdt * (1 + uni.hype.value * 5); if (a.snap < 0) { a.snap = 1.5 + Math.random() * 6; a.fl = 1; } a.fl = Math.max(0, (a.fl || 0) - rdt * 9); a.flash.material.opacity = a.fl * 0.9; a.flash.quaternion.copy(a.root.quaternion).invert().multiply(cam.quaternion); }
     if ((frame + i) % 5) return; a.clock += rdt * 5; const c = a.coach && uni.hype.value > 0.6 && game.run?.[a.coach < 0 ? 0 : 1] > 0 ? "clap" : a.clip; a.blend([[c, 1, a.clock % CLIPS[c].dur]], rdt * 5, false, 5); });
-  for (let i = 0; i < stands.length; i++) stands[i].visible = i !== 1 || menu || !!game.replaying || game.rear || !!fx || C.p.z < 10.5;
+  for (let i = 0; i < stands.length; i++) stands[i].visible = i !== 1 || menu || !!game.replaying || game.rear || fpv.on || !!fx || C.p.z < 10.5;
   guides(game, rdt, menu, fx);
   key.target.position.set(focusX(game, menu, fx), 0, C.l.z * 0.5); key.position.set(key.target.position.x - 4.5, 17, key.target.position.z + 5.5); key.target.updateMatrixWorld();
   if (mirror.rt) reflect(); r.render(scene, cam);
@@ -277,7 +298,7 @@ const clipPlane = [new T.Plane(new V3(0, 1, 0), 0)];
 function guides(game, dt, menu, fx) {
   if (game.replaying || fx?.finale) { for (const q of [route, cutway, guardline]) { q.a = 0; q.m.visible = false; } spotRing.visible = false; }
   const u = game.u, t = uni.t.value, live = !menu && !fx?.finale && !game.replaying && u.on && ["live", "air", "board"].includes(game.phase), att = live && !game.off && game.owner !== u;
-  meRing.visible = arrow.visible = !menu && !game.replaying && !fx?.finale && u.on; if (meRing.visible) { meRing.position.set(u.x, 0.02, u.y); meRing.rotation.z = t * 0.6; meRing.material.color.set(game.release > game.now ? "#2ee52a" : GO); arrow.position.set(u.x, u.h + 0.42 + (u.lift || 0) + (u.act?.gone ? 0.5 : 0) + Math.sin(t * 5) * 0.04, u.y); }
+  meRing.visible = arrow.visible = !menu && !game.replaying && !fx?.finale && u.on && !fpv.on; if (meRing.visible) { meRing.position.set(u.x, 0.02, u.y); meRing.rotation.z = t * 0.6; meRing.material.color.set(game.release > game.now ? "#2ee52a" : GO); arrow.position.set(u.x, u.h + 0.42 + (u.lift || 0) + (u.act?.gone ? 0.5 : 0) + Math.sin(t * 5) * 0.04, u.y); }
   let i = 0; for (const p of game.A || []) if (p.hot > 0 && i < 2 && p !== u) { const h = hotRings[i++]; h.visible = !menu; h.position.set(p.x, 0.02, p.y); } for (; i < 2; i++) hotRings[i].visible = false;
   const spot = att && game.front && game.hint?.(), A = { x: u.x, y: u.y }; route.set(!!spot && spot.kind !== "cut" && Math.hypot(spot.x - u.x, spot.y - u.y) > 1.2, A, spot || A, 0.6, t, dt); cutway.set(!!spot && spot.kind === "cut", A, spot || A, u.y > 0 ? -1.1 : 1.1, t, dt); spotRing.visible = !!spot; if (spot) { spotRing.position.set(spot.x, 0.02, spot.y); spotRing.material.color.set(spot.kind === "cut" ? "#ff7a1a" : GO); spotRing.scale.setScalar(1 + Math.sin(t * 5) * 0.06); }
   const def = live && game.off === 1 && game.phase === "live", m = def ? game.match() : u; guardline.set(def, A, m, 0, t, dt); manRing.visible = def; if (def) { manRing.position.set(m.x, 0.02, m.y); manRing.rotation.z = -t * 0.8; }

@@ -1,6 +1,7 @@
 import { plan } from "./coach.mjs";
 import { gait } from "./gait.mjs";
 import { CLIPS } from "../assets/clips.mjs";
+const ZERO = Object.freeze({ x: 0, y: 0 });
 export const teams = [
     "臺北潮汐",
     "高雄日曜",
@@ -350,6 +351,7 @@ export class Game {
     return D(p, this.near(this.T[1 - p.t], p));
   }
   best(p, manual = false) {
+    const q = this.inp(p);
     let val = -Infinity,
       b;
     for (let m of this.T[p.t])
@@ -379,7 +381,7 @@ export class Game {
         }
         if (manual)
           v +=
-            (6 * ((m.x - p.x) * this.input.x + (m.y - p.y) * this.input.y)) / l;
+            (q.ax !== undefined ? 9 * Math.max(-0.6, ((m.x - p.x) * q.ax + (m.y - p.y) * q.ay) / l) ** 3 : (6 * ((m.x - p.x) * q.x + (m.y - p.y) * q.y)) / l);
         if (v > val) {
           val = v;
           b = m;
@@ -395,19 +397,18 @@ export class Game {
       if (p === this.u) this.flash("notice", "熱手啟動 · 22 秒");
     }
   }
-  window() {
-    let p = this.u,
-      l = D(p, rim(this.dir(0))),
+  window(p = this.u) {
+    let       l = D(p, rim(this.dir(p.t))),
       ft = this.phase === "free";
     if (
       !ft &&
       (l > 10.5 ||
         this.open(p) < 0.98 ||
-        this.T[1].filter((x) => D(x, p) < 1.65).length > 1 ||
+        this.T[1 - p.t].filter((x) => D(x, p) < 1.65).length > 1 ||
         p.e < 12)
     )
       return 0;
-    let crowd = ft ? 0 : this.T[1].filter((m) => D(m, p) < 1.6).length;
+    let crowd = ft ? 0 : this.T[1 - p.t].filter((m) => D(m, p) < 1.6).length;
     return cl(
       (crowd > 1 ? 0.5 : crowd ? 0.77 : 1) *
         (ft
@@ -476,7 +477,7 @@ export class Game {
     let block =
       !foul && contest > 0.62 && R() < 0.082 + (b.jump > 0 ? 0.27 : 0);
     let green =
-      p === this.u && !this.auto && !!this.green && this.greenAt === this.now;
+      this.man(p) && !!this.green && this.greenAt === this.now;
     if (green) block = false;
     if (!ft && speed > 4.2 && l > 3) prob -= 0.09;
     if (!ft && this.press >= 2 && p.t === 1) prob -= 0.25;
@@ -817,7 +818,7 @@ export class Game {
     f.jumped = true;
     const L = this.A.map((p) => [p, D(p, f.target) - p.h * 0.5]).sort((a, b) => a[1] - b[1]);
     L.slice(0, 3).forEach(([p], i) => {
-      if (D(p, f.target) < (i ? 1.5 : 2.4) && (!p.act || p.act.soft) && !(p === this.u && !this.auto && i))
+      if (D(p, f.target) < (i ? 1.5 : 2.4) && (!p.act || p.act.soft) && !(this.man(p) && i))
         this.begin(p, "rebound", { t: i * 0.05, slow: 0.55, face: Math.atan2(f.target.x - p.x, f.target.y - p.y) });
     });
   }
@@ -830,7 +831,7 @@ export class Game {
   }
   // Which finish suits the spot, the speed, the stick and the defender?
   finishFor(p, stick = null) {
-    const h = rim(this.dir(p.t)), s = this.dir(p.t), l = D(p, h), v = Math.hypot(p.vx, p.vy), to = ((h.x - p.x) * p.vx - p.y * p.vy) / (l || 1), b = this.near(this.T[1 - p.t], p), gap = D(p, b), big = p.h >= 2.03, away = stick && stick.l > 0.35 ? ((h.x - p.x) * stick.x - p.y * stick.y) / (l * stick.l) : 0, r = R(), me = p === this.u && !this.auto;
+    const h = rim(this.dir(p.t)), s = this.dir(p.t), l = D(p, h), v = Math.hypot(p.vx, p.vy), to = ((h.x - p.x) * p.vx - p.y * p.vy) / (l || 1), b = this.near(this.T[1 - p.t], p), gap = D(p, b), big = p.h >= 2.03, away = stick && stick.l > 0.35 ? ((h.x - p.x) * stick.x - p.y * stick.y) / (l * stick.l) : 0, r = R(), me = this.man(p);
     const flush = me ? 1 : cl(0.1 + (gap - 0.9) * 0.16 + (p.h - 1.98) * 0.5 + (p.a[2] - 74) * 0.012, 0.05, 0.6);
     if (p.post > 0 && l < 6.4) {
       if (l < 1.75 && p.e > 37 && big && gap > 0.62 && R() < flush + 0.15) return "putback";
@@ -909,7 +910,7 @@ export class Game {
           this.greenAt = this.now;
           this.early = a.early;
         }
-        this.shoot(p, a.timing ?? (p === this.u && !this.auto ? -0.16 : 0), this.phase === "free");
+        this.shoot(p, a.timing ?? (this.man(p) ? -0.16 : 0), this.phase === "free");
         return true;
       }
     }
@@ -946,10 +947,9 @@ export class Game {
     return true;
   }
   // Press: begin gathering so the meter and the body rise together.
-  gather(stick) {
-    const p = this.u;
+  gather(stick, p = this.u) {
     if (this.phase === "free") {
-      if (p === this.ft) this.begin(p, "ft", { charge: true, rate: CLIPS.ft.release / 0.53, slow: 0, m: false, face: Math.atan2(this.dir(0) * 12.45 - p.x, -p.y) });
+      if (p === this.ft) this.begin(p, "ft", { charge: true, rate: CLIPS.ft.release / 0.53, slow: 0, m: false, face: Math.atan2(this.dir(p.t) * 12.45 - p.x, -p.y) });
       return;
     }
     if (this.owner !== p || (p.act && !p.act.soft && !HANDLES.has(p.act.k))) return;
@@ -1321,7 +1321,8 @@ export class Game {
   }
   settle(p, dt) {
     const v = Math.hypot(p.vx, p.vy), o = this.owner, live = this.phase === "live";
-    if (!(p.act && p.act.face !== undefined)) p.face = wrap(p.face + cl(wrap(this.aim(p, v) - p.face), -dt * 10.5, dt * 10.5));
+    const yaw = this.man(p) ? this.inp(p).yaw : undefined, look = yaw !== undefined && !this.phase.startsWith("free") && !(p === o && p.post > 0) ? yaw : this.aim(p, v);
+    if (!(p.act && p.act.face !== undefined)) p.face = wrap(p.face + cl(wrap(look - p.face), -dt * (yaw !== undefined ? 16 : 10.5), dt * (yaw !== undefined ? 16 : 10.5)));
     p.set = v < 1.15 && !p.act ? p.set + dt : 0;
     if (p === o) {
       if (p.held && (v > 0.75 || this.hold > 0.9 || HANDLES.has(p.act?.k))) p.held = false;
@@ -1332,7 +1333,7 @@ export class Game {
       p === o ? (p.post > 0 ? "post" : p.held ? "hold" : "dribble")
       : (this.phase === "dead" && p === this.inbound && this.taken) || (this.phase === "free" && p === this.ft) ? "hold"
       : (this.phase === "air" || this.phase === "board") && opp && D(p, rim(this.dir(this.off))) < 5.4 ? "box"
-      : live && p.t !== this.off && (p !== this.u || this.auto || this.input.guard || D(p, this.match(p)) < 3.2) ? "guard"
+      : live && p.t !== this.off && (!this.man(p) || this.inp(p).guard || D(p, this.match(p)) < 3.2) ? "guard"
       : p.screening && live ? "screen"
       : this.phase === "dead" && p.e < 34 && v < 0.4 ? "tired" : "free";
     const k = p.h / 2, c = Math.cos(p.face), q = Math.sin(p.face);
@@ -1348,10 +1349,10 @@ export class Game {
     }
     let dead = this.phase === "dead",
       manual =
-        p === this.u && !this.auto && !dead && !this.phase.startsWith("free"),
+        this.man(p) && !dead && !this.phase.startsWith("free"),
       a = this.target(p),
-      x = manual ? this.input.x : a.x - p.x,
-      y = manual ? this.input.y : a.y - p.y,
+      x = manual ? this.inp(p).x : a.x - p.x,
+      y = manual ? this.inp(p).y : a.y - p.y,
       l = Math.hypot(x, y),
       def = p.t !== this.off;
     if (manual && this.cut > 0 && this.off === 0 && p !== this.owner) {
@@ -1373,7 +1374,7 @@ export class Game {
     let transition = !def && this.age < 4 && p !== this.owner;
     let rush =
         (manual
-          ? this.input.run || this.cut > 0
+          ? this.inp(p).run || this.cut > 0
           : !dead &&
             !this.phase.startsWith("free") &&
             ((urgency && l > 1.55) ||
@@ -1382,7 +1383,7 @@ export class Game {
               (this.phase === "board" && l > 1.25))) &&
         p.e > 12 &&
         l > 0.12,
-      hard = manual && this.input.guard && def;
+      hard = manual && this.inp(p).guard && def;
     let running = rush && p.burst > 0.04 && !p.winded;
     if (p.burst <= 0.04) p.winded = true;
     else if (p.burst > 0.32) p.winded = false;
@@ -1402,7 +1403,7 @@ export class Game {
       (p.hot > 0 ? 1.028 : 1) *
       (p.lunge > 0 ? 0.36 : 1) *
       (p.act?.slow ?? 1) *
-      (manual && this.charging && this.owner === p ? 0.3 : 1);
+      (manual && this.charged(p) && this.owner === p ? 0.3 : 1);
     if (p.post > 0) {
       // Backing down: strength against strength decides the pace.
       const m = this.near(this.T[1 - p.t], p);
@@ -1465,6 +1466,10 @@ export class Game {
     );
     this.settle(p, dt);
   }
+  // who steers a player: a person (local or online) or the AI
+  man(p) { return p.ctl ?? (p === this.u && !this.auto); }
+  inp(p) { return p.ctl === undefined ? (p === this.u ? this.input : ZERO) : p.inp || ZERO; }
+  charged(p) { return p.ctl === undefined ? p === this.u && this.charging : !!p.charging; }
   action(k, p = this.u) {
     if (!p.on || this.phase === "end") return;
     if (
@@ -1672,10 +1677,10 @@ export class Game {
       l = D(p, h),
       b = this.near(this.T[1 - t], p),
       gap = D(b, p);
-    if (b !== this.u || this.auto)
+    if (!this.man(b))
       if (gap < 1.2 && R() < dt * 0.046 && !b.act) this.action("play", b);
     if (p !== this.owner) return;
-    if (p === this.u && !this.auto) return;
+    if (this.man(p)) return;
     const a = p.act;
     if (a && (a.shot || a.charge || a.k === "rebound" || (HANDLES.has(a.k) && a.t < a.d * 0.7))) return;
     // stall clock: no ground gained while the defence leans on him
@@ -1883,8 +1888,8 @@ export class Game {
       this.ball.z = 1.5;
       if (D(p, a) < 0.65) {
         this.wait += dt;
-        const me = p === this.u && !this.auto;
-        if (this.wait > (me ? 5 : this.auto ? 0.5 : 1.9) && !p.act && !(me && this.charging))
+        const me = this.man(p);
+        if (this.wait > (me ? 5 : this.auto ? 0.5 : 1.9) && !p.act && !(me && this.charged(p)))
           this.begin(p, "ft", { shot: true, slow: 0, m: false, timing: 0, face: Math.atan2(this.dir(p.t) * 12.45 - p.x, -p.y) });
       }
       return;
@@ -1924,7 +1929,7 @@ export class Game {
         this.warned = true;
         this.flash("notice", "三秒區警告 · 快出手或離開", 1);
       } else if (m === this.u && m.paint < 0.1) this.warned = false;
-      if (m.paint >= (m === p && m === this.u && !this.auto ? 4.5 : 3)) {
+      if (m.paint >= (m === p && this.man(m) ? 4.5 : 3)) {
         if (att) return this.turnover("進攻三秒", m);
         this.tech = true;
         this.ft = p;

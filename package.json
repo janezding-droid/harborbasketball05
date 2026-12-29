@@ -1,14 +1,17 @@
 {
   "name": "harbor-league",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
     "assets": "cd tools && python3 build.py && python3 arena.py && node pack.mjs",
-    "test": "node test/state.mjs && node test/rules.mjs && node test/rotations.mjs && node test/release.mjs && node test/v3.mjs"
+    "test": "node test/state.mjs && node test/rules.mjs && node test/rotations.mjs && node test/release.mjs && node test/v3.mjs && node test/league.mjs"
   },
-  "dependencies": { "three": "^0.172.0" },
+  "dependencies": {
+    "firebase": "^11.10.0",
+    "three": "^0.172.0"
+  },
   "devDependencies": {
     "@gltf-transform/core": "^4.1.0",
     "@gltf-transform/extensions": "^4.1.0",

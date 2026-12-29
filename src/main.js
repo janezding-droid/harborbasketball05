@@ -1,6 +1,9 @@
 import { displaySeconds } from "./coach.mjs";
 import { Game, teams, pos } from "./sim.mjs";
-import { render, clear, replace, project, gfx, shake, cut, boards, ready, stats as gpu, debug } from "./view.js";
+import { newLeague, fixture, devFixture, advance, rollover, table, divOf, DIVNAME, ROLES, ladder, quickLine, rival, ovr, rng, devName } from "./league.mjs";
+import { TEAM } from "./actors.js";
+import { net, connect, listRooms, createRoom, joinRoom, sit, watchRoom, stopWatch, setLen, leave, hostStart, hostSend, hostEnd, clientStart, clientFrame, sendInput, sendEvent, clientStop, seatPlayer, VER } from "./net.js";
+import { render, clear, replace, project, gfx, shake, cut, boards, ready, stats as gpu, debug, fpv as look } from "./view.js";
 import { sfx, unlock, crowd as murmur, setMuted } from "./audio.js";
 const $ = (id) => document.getElementById(id),
   ov = $("overlay"),
@@ -48,10 +51,10 @@ function page(s, handlers, wide = false) {
   ov.innerHTML =
     '<div class="' +
     (wide ? "wide" : "page") +
-    '"><small>05　/　HARBOR LEAGUE　3.0</small>' +
+    '"><small>05　/　HARBOR LEAGUE　4.0</small>' +
     s +
     "</div>";
-  for (let k in handlers) $(k).onclick = handlers[k];
+  for (let k in handlers) ($(k) || {}).onclick = handlers[k];
   ov.scrollTop = 0;
 }
 function length() {
@@ -102,7 +105,7 @@ function removeMatch(career) {
   } catch {}
 }
 function checkpoint() {
-  if (menu || done || g.phase === "end") return false;
+  if (menu || done || g.phase === "end" || net.mode) return false;
   try {
     localStorage.setItem(matchKey(g.c), pack(g));
     checkpointAt = g.now;
@@ -153,12 +156,12 @@ function onPlay(c) {
   else if (/進攻犯規/.test(c.title)) sfx.thud();
   else if (c.rank >= 2) sfx.roar(0.55);
   if (hot || (c.rank >= 2 && c.mine)) {
-    if (prefs.slow) { slowT = hot ? 0.46 : 0.32; fx = { punch: { by: c.by, t: 0, d: hot ? 1.15 : 0.9 } }; }
+    if (prefs.slow && !net.mode) { slowT = hot ? 0.46 : 0.32; fx = { punch: { by: c.by, t: 0, d: hot ? 1.15 : 0.9 } }; }
     buzz(hot ? [30, 40, 90] : 35, hot ? 1 : 0.5);
     const word = /灌籃/.test(c.title) ? (c.clutch ? "關鍵暴扣" : "暴扣！") : /封阻/.test(c.title) ? "大火鍋！" : /晃倒/.test(c.title) ? "腳踝終結" : c.clutch ? "大心臟！" : "";
     if (word) big(word);
   }
-  if (prefs.replay && (hot || (c.rank >= 2 && (c.mine || c.clutch)))) queued = { id: c.id, at: g.now };
+  if (prefs.replay && !net.mode && (hot || (c.rank >= 2 && (c.mine || c.clutch)))) queued = { id: c.id, at: g.now };
 }
 function directorTick() {
   if (!queued || g.skip || frozen) return;
@@ -240,8 +243,10 @@ function home() {
         )
       : "";
 
+  if (net.mode) { clientStop(); leave(); }
   menu = true;
   clear();
+  Object.assign(TEAM[1], CLUBS0[1]);
   g = new Game(12, null, true);
   g.phase = "live";
   g.give(g.P[2]);
@@ -255,6 +260,7 @@ function home() {
       button("start", "快速比賽　→", true) +
       "</div></div><div class=row>" +
       button("career", c ? "繼續生涯　#" + (c.slot + 1) : "建立球員生涯") +
+      button("online", "線上對戰", true) +
       button("guide", "操作說明") +
       button("model", "模型工坊") +
       button("setup", "設定") +
@@ -264,11 +270,65 @@ function home() {
       ...(career ? { careerSave: () => restore(career) } : {}),
       start: () => start(null),
       career: () => (career ? restore(career) : c ? hub() : create()),
+      online: () => online(),
       guide: () => guide(home),
       model: models,
       setup: () => settings(home),
     },
   );
+}
+// ---------------------------------------------------------------- online
+let nick = ""; try { nick = localStorage.five05nick || ""; } catch {}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+async function online(msg = "") {
+  page("<small>線上對戰 · 5 對 5</small><h2>連線中…</h2>", {});
+  try { await connect(); } catch (e) { return page("<h2>連不上伺服器</h2><p>" + esc(e.message) + "</p>" + button("back", "返回", true), { back: home }); }
+  let rooms = []; try { rooms = await listRooms(); } catch (e) { msg = msg || "讀取房間列表失敗：" + e.message; }
+  page(
+    "<small>線上對戰 · 5 對 5 · 第一人稱</small><h2>港灣籃球 線上</h2>" + (msg ? "<p><em>" + esc(msg) + "</em></p>" : "") +
+      "<div class=row><input id=nick maxlength=12 placeholder=暱稱 value=\"" + esc(nick) + "\" style=\"flex:2;padding:10px;border-radius:8px;border:1px solid #ffffff2a;background:#0b1d2e;color:#fff;font:inherit\"></div>" +
+      "<div class=panel><b>建立房間</b>　每隊 5 個位置，空位由 AI 補上<div class=row>" + length() + button("make", "建立", true) + "</div></div>" +
+      "<div class=panel><b>輸入房號加入</b><div class=row><input id=code inputmode=numeric maxlength=6 placeholder=6 位數房號 style=\"padding:10px;border-radius:8px;border:1px solid #ffffff2a;background:#0b1d2e;color:#fff;font:inherit\">" + button("join", "加入") + "</div></div>" +
+      "<div class=panel><b>開放中的房間</b>" + (rooms.length ? rooms.map((r) => "<div class=row>" + button("r" + r.code, esc(r.name) + " 的房間　" + r.code + "　" + (r.n || 1) + "/10 人　" + r.len + " 分鐘節") + "</div>").join("") : "<p>目前沒有房間，建立一個邀朋友吧。</p>") + "</div>" +
+      "<div class=row>" + button("refresh", "重新整理") + button("back", "返回") + "</div>",
+    {
+      back: home, refresh: () => online(),
+      make: async () => { const n = takeNick(); if (!n) return; try { await createRoom(n, +$("length").value); room(); } catch (e) { online(e.message); } },
+      join: async () => { const n = takeNick(); if (!n) return; try { await joinRoom($("code").value.trim(), n); room(); } catch (e) { online(e.message); } },
+      ...Object.fromEntries(rooms.map((r) => ["r" + r.code, async () => { const n = takeNick(); if (!n) return; try { await joinRoom(r.code, n); room(); } catch (e) { online(e.message); } }])),
+    },
+  );
+}
+function takeNick() { const v = $("nick").value.trim().slice(0, 12); if (!v) { $("nick").focus(); $("nick").placeholder = "請先輸入暱稱"; return ""; } nick = v; try { localStorage.five05nick = v; } catch {} return v; }
+function room() {
+  const draw = () => {
+    const m = net.meta; if (!m) { stopWatch(); return online("房間已關閉（房主離開）"); }
+    if (m.status === "play" && net.mode === "lobby") return joinMatch();
+    if (m.status !== "lobby" || !ov.querySelector("#roomcode") && !ov.hidden && $("roomcode") === null && false) return;
+    const host = m.host === net.uid, col = (t) => "<div style=flex:1><b>" + (t ? "高雄日曜（客）" : "臺北潮汐（主）") + "</b>" + [0, 1, 2, 3, 4].map((j) => { const k = t * 5 + j, v = net.seats[k]; return "<div class=row>" + button("s" + k, pos[j] + "　" + (v ? esc(v.name) + (v.uid === net.uid ? "（你）" : "") + (v.uid === m.host ? " ★" : "") : "AI 補位 · 點選入座")) + "</div>"; }).join("") + "</div>";
+    page("<small>房號</small><h1 id=roomcode style=font-size:72px>" + net.code + "</h1><p>把房號給朋友，從「線上對戰」輸入即可加入。每節 " + m.len + " 分鐘，版本 " + VER + "。</p><div class=row style=align-items:flex-start>" + col(0) + col(1) + "</div><div class=row>" + (host ? length() + button("go", "開始比賽", true) : "<p>等待房主開始…</p>") + button("out", "離開房間") + "</div>",
+      { out: () => { leave(); online(); }, go: () => hostGo(), ...Object.fromEntries([...Array(10)].map((_, k) => ["s" + k, () => sit(k)])) });
+    if (host) { $("length").value = String(m.len); $("length").onchange = () => setLen(+$("length").value); }
+  };
+  let first = true; watchRoom(() => { if (first && !net.meta) return; first = false; draw(); });
+}
+async function hostGo() {
+  stopWatch(); tape = new Tape(); minutes = net.meta.len; menu = false; done = false; clear(); Object.assign(TEAM[1], CLUBS0[1]);
+  g = new Game(minutes, null, false); g.away = teams[1]; await hostStart(g);
+  watchRoom(() => {}); queued = fx = null; boards("HARBOR LEAGUE"); cut(); resume(); g.flash("notice", "線上比賽開始 · 你是 #" + (g.u.i + 1));
+}
+function joinMatch() {
+  stopWatch(); minutes = net.meta.len; menu = false; done = false; clear(); Object.assign(TEAM[1], CLUBS0[1]);
+  g = clientStart(minutes, teams[1]); watchRoom(() => { if (!net.meta) clientLost("房主離開了，比賽中止"); else if (net.meta.status === "end" && !done) clientDone(); });
+  boards("HARBOR LEAGUE"); cut(); resume(); g.flash("notice", "已加入線上比賽");
+}
+function clientDone() { done = true; frozen = true; hud.hidden = true; sfx.horn(); setTimeout(() => { if (net.buf?.length) { net.view = net.buf.at(-1).n + 5; clientFrame(0); } clientStop(); g.reward = "線上比賽結束"; stats(true); }, 900); }
+function clientLost(t) { if (done) return; done = true; clientStop(); page("<h2>" + t + "</h2>" + button("back", "主畫面", true), { back: home }); }
+function netPress(k, on) { // a guest only reports buttons; the host decides what they do
+  if (frozen || !g.u.on) return;
+  if (k === "shoot" && on) { charge = g.now; g.charging = true; sendEvent({ k, on: true }); return; }
+  if (k === "shoot" && !on) { if (charge === null) return; const held = g.now - charge, w = g.window ? g.window() : 0.04, offset = held - 0.53; charge = null; g.charging = false; sendEvent({ k, on: false, fake: held < 0.15 ? 1 : 0, tm: Math.round((0.125 - Math.min(0.46, Math.abs(offset) * 0.8)) * 1000) / 1000, gr: Math.abs(offset) <= w && w > 0 ? 1 : 0, ea: offset < 0 ? 1 : 0 }); return; }
+  sendEvent({ k, on: !!on });
 }
 function settings(back) {
   const opt = (id, on, t) => button(id, t + "　" + (on ? "開" : "關"), on), q = gfx.fixed ? gfx.q : "auto", set = (v) => { gfx.fixed = v !== "auto"; if (gfx.fixed) gfx.q = v; try { localStorage.setItem("five05.gfx", v); } catch {} settings(back); };
@@ -315,7 +375,7 @@ function guide(back) {
 }
 function create() {
   page(
-    "<h2>新人報到</h2><p>加入臺北潮汐，從替補開始。每季五場循環賽。</p><div class=row><select id=slot>" +
+    "<h2>新人報到</h2><p>加入甲級的臺北潮汐，從輪替球員開始。甲級 10 隊打 18 輪雙循環，前四名進季後賽，最後一名降入乙級。上場時間由教練依你的表現和同位置的競爭決定，打不好會被下放發展聯盟。</p><div class=row><select id=slot>" +
       pos
         .map(
           (n, j) =>
@@ -349,11 +409,12 @@ function create() {
           ],
           bench: true,
           xp: 0,
-          trust: 0,
+          role: 2,
+          form: 0,
           season: 1,
           round: 0,
-          w: Array(6).fill(0),
           history: [],
+          league: newLeague(),
         };
         save();
         hub();
@@ -463,68 +524,63 @@ function archive(season = c.season) {
   $("prev").disabled = season <= 1;
   $("next").disabled = season >= c.season;
 }
+function migrate() { // older careers had six clubs and a trust meter
+  if (!c || c.league) return;
+  c.league = newLeague(); c.role = c.bench === false ? 4 : 2; c.form = 0; c.season = 1; delete c.w; delete c.trust; save();
+}
+const roleOf = () => ROLES[c.role ?? 2];
+function standings(L, d) {
+  const t = table(L, d), lead = t[0];
+  return "<div class=scroll><table><tr><th>#</th><th style=text-align:left>" + DIVNAME[d] + "</th><th>勝</th><th>敗</th><th>勝差</th><th>得失分</th><th>連</th></tr>" + t.map((x, i) => "<tr" + (x.id === 0 ? " class=mint" : "") + "><td>" + (i + 1) + (d === "A" && i < 4 ? "<b>•</b>" : "") + "</td><td style=text-align:left>" + x.name + (d === "A" && i === t.length - 1 ? " <em>↓</em>" : d === "A" && i === t.length - 2 ? " <em>?</em>" : d === "B" && i === 0 ? " <b>↑</b>" : d === "B" && i === 1 ? " <b>?</b>" : "") + "</td><td>" + x.w + "</td><td>" + x.l + "</td><td>" + (((lead.w - x.w) + (x.l - lead.l)) / 2 || "–") + "</td><td>" + (x.pf - x.pa > 0 ? "+" : "") + (x.pf - x.pa) + "</td><td>" + (x.streak > 0 ? "連勝" + x.streak : x.streak < 0 ? "連敗" + -x.streak : "") + "</td></tr>").join("") + "</table></div><p style=font-size:12px>• 季後賽　↓ 降級　↑ 升級　? 升降級附加賽（甲級第 9 對乙級第 2）</p>";
+}
 function hub() {
-  let next = c.round + 1;
+  migrate(); const L = c.league; c.season = L.season;
+  if (L.phase === "offseason") return offseason();
+  const f = fixture(L), role = roleOf(), dev = c.role === 0, opp = f.opp !== undefined ? L.clubs[f.opp] : null, rv = rival(c, L), last = (c.games || []).filter((x) => x.season === c.season).slice(-5);
+  const mins = last.length ? Math.round(last.reduce((n, x) => n + (x.s.sec || 0), 0) / last.length / 60) : 0;
+  const play = dev ? devFixture(L) : null, canPlay = dev || ["league", "playoff", "promo"].includes(f.kind);
+  const po = L.po ? "<div class=panel><b>季後賽</b>　" + L.po.series.map((x) => x.name + "：" + x.ids.map((i) => (i >= 0 ? L.clubs[i].name : "待定")).join(" vs ") + "（" + x.wins.join("–") + "）" + (x.win !== undefined ? " → " + L.clubs[x.win].name : "")).join("　") + "</div>" : "";
   page(
-    "<h2>第 " +
-      c.season +
-      " 季　·　" +
-      pos[c.slot] +
-      "　" +
-      (c.bench ? "替補" : "先發") +
-      "</h2><p>教練信任 " +
-      c.trust +
-      " / 100　 ·　 50 取得先發　 ·　 <b>" +
-      c.xp +
-      " 成長點</b></p><div class=row>" +
-      attrs.map((n, i) => button("up" + i, n + " " + c.a[i] + " ＋")).join("") +
-      "</div><p>提升一級消耗 2 點，最高 99。</p><div class=panel>" +
-      teams
-        .map((n, i) => [n, c.w[i]])
-        .sort((a, b) => b[1] - a[1])
-        .map(
-          ([n, w], i) =>
-            "<div>" +
-            (i + 1) +
-            "　" +
-            n +
-            "　　 " +
-            w +
-            " 勝　" +
-            (c.round - w) +
-            " 敗</div>",
-        )
-        .join("") +
-      "</div>" +
-      c.history.slice(-5).join("　") +
-      "<div class=row>" +
-      length() +
-      button("go", "迎戰 " + teams[next], true) +
-      button("back", "返回") +
-      button("archive", "賽季數據") +
-      button("new", "重建") +
-      "</div>",
+    "<small>第 " + L.season + " 季　" + DIVNAME[divOf(L, 0)] + "</small><h2>" + pos[c.slot] + "　·　" + role.name + "<span style=font-size:15px;color:#9fb6ca>　預計 " + role.min + " 分鐘</span></h2>" +
+      "<p>" + role.note + "。近 5 場平均上場 " + mins + " 分鐘　·　狀態 " + (c.form > 0 ? "+" : "") + (c.form || 0).toFixed(2) + "<br>同位置競爭：你 OVR <b>" + ovr(c.a) + "</b>　vs　" + rv.name + " OVR " + rv.ovr + "</p>" +
+      (c.coach ? "<div class=panel>" + c.coach + "</div>" : "") +
+      "<div class=panel><b>下一場</b>　" + (dev ? play.label + "　vs　" + play.name + "<br><span style=font-size:13px>一軍本輪：" + f.label + (opp ? "　vs　" + opp.name : "") + "（自動模擬）</span>" : f.label + (opp ? "　" + (f.home ? "主場" : "客場") + "　vs　<b>" + opp.name + "</b>" : "")) + "</div>" +
+      standings(L, divOf(L, 0)) + po +
+      "<div class=row>" + attrs.map((n, i) => button("up" + i, n + " " + c.a[i] + " ＋")).join("") + "</div><p>成長點 <b>" + c.xp + "</b>，提升一級消耗 2 點，最高 99。</p>" +
+      "<div class=row>" + length() + (canPlay ? button("go", dev ? "出戰發展聯盟" : "迎戰 " + opp.name, true) + button("sim", "快速模擬本場") : button("sim", f.kind === "bye" ? "本輪輪空 · 繼續" : "模擬到下一階段", true)) + "</div><div class=row>" + button("back", "返回") + button("archive", "賽季數據") + button("other", DIVNAME[divOf(L, 0) === "A" ? "B" : "A"] + "戰績") + button("new", "重建") + "</div>",
     {
-      go: () => start(c),
-      archive: () => archive(),
-      back: home,
-      new: () => {
-        if (confirm("簽約後會覆蓋生涯，繼續？")) create();
-      },
+      go: () => start(c), sim: quickSim, archive: () => archive(), back: home,
+      other: () => page("<h2>" + DIVNAME[divOf(L, 0) === "A" ? "B" : "A"] + "</h2>" + standings(L, divOf(L, 0) === "A" ? "B" : "A") + button("back", "返回", true), { back: hub }),
+      new: () => { if (confirm("簽約後會覆蓋生涯，繼續？")) create(); },
     },
   );
-  c.a.forEach((v, i) => {
-    let b = $("up" + i);
-    b.disabled = c.xp < 2 || v >= 99;
-    b.onclick = () => {
-      c.xp -= 2;
-      c.a[i]++;
-      save();
-      hub();
-    };
-  });
+  c.a.forEach((v, i) => { const b = $("up" + i); b.disabled = c.xp < 2 || v >= 99; b.onclick = () => { c.xp -= 2; c.a[i]++; save(); hub(); }; });
 }
-const power = [0, 1, -3, 4, -1, 3];
+function offseason() {
+  const L = c.league, champ = L.clubs[L.po.champ], p = L.promo, tideRank = L.final[divOf(L, 0)].indexOf(0) + 1, rows = (c.games || []).filter((x) => x.season === L.season && !x.dev), avg = (k) => (rows.length ? (rows.reduce((n, x) => n + (k === "reb" ? x.s.ore + x.s.dre : x.s[k] || 0), 0) / rows.length).toFixed(1) : "0");
+  const award = rows.length >= 8 && +avg("pts") >= 20 ? "年度第一隊" : c.role === 3 && rows.length >= 8 && +avg("pts") >= 11 ? "年度最佳第六人" : L.season === 1 && rows.length >= 8 && +avg("pts") >= 10 ? "年度最佳新秀" : "";
+  page("<small>第 " + L.season + " 季結束</small><h2>總冠軍：" + champ.name + (L.po.champ === 0 ? "　🏆" : "") + "</h2><p>臺北潮汐 " + DIVNAME[divOf(L, 0)] + "第 " + tideRank + " 名。附加賽：" + L.clubs[p.ids[0]].name + " " + (p.sc ? p.sc.join("–") : "") + " " + L.clubs[p.ids[1]].name + "</p><div class=panel>你的賽季：" + rows.length + " 場　" + avg("pts") + " 分　" + avg("reb") + " 板　" + avg("ast") + " 助　角色 " + roleOf().name + (award ? "<br><b>獲獎：" + award + "</b>" : "") + "</div>" + button("next", "進入第 " + (L.season + 1) + " 季", true),
+    { next: () => { const notes = rollover(L); if (award) c.xp += 6; c.xp += 4; c.season = L.season; c.coach = "新賽季：" + notes.join("，") + "。"; save(); hub(); } });
+}
+// the player's line goes into the record and the coach takes another look at the depth chart
+function book(line, us, them, name, dev) {
+  const L = c.league, xp = Math.max(1, Math.floor((line.grade - 45) / 8 + (line.pts + 2 * line.ast + line.reb) / 6));
+  c.xp += xp; c.round++;
+  (c.games ??= []).push({ season: L.season, name: (dev ? "發展 · " : "") + name, score: us + "–" + them, grade: line.grade, dev, s: { pts: line.pts, ast: line.ast, ore: 0, dre: line.reb, stl: line.stl || 0, blk: line.blk || 0, to: line.to, fg: line.fg, fga: line.fga, three: line.three || 0, ta: line.ta || 0, ft: line.ft || 0, fta: line.fta || 0, pf: line.pf || 0, pm: line.pm, sec: line.sec } });
+  c.history.push((dev ? "[發展] " : "") + name + " " + us + "–" + them);
+  const r = ladder(c, L, { ...line, dev }); return { xp, ...r };
+}
+function quickSim() {
+  const L = c.league, f = fixture(L), R = rng(Date.now() % 1e9), dev = c.role === 0;
+  if (!dev && !["league", "playoff", "promo"].includes(f.kind)) { advance(L, null); save(); return hub(); }
+  const line = quickLine(c, R, dev), them = Math.round(100 + (R() - 0.5) * 24), us = Math.round(them + (R() - 0.48) * 26 + (line.grade - 55) * 0.25) || them + 1;
+  const res = [us === them ? us + 1 : us, them];
+  let name;
+  if (dev) { name = devFixture(L).name; advance(L, null); } else { name = L.clubs[f.opp].name; advance(L, res); }
+  const b = book(line, res[0], res[1], name, dev); g.reward = "模擬 " + name + " " + res.join("–") + "　" + Math.round(line.sec / 60) + " 分鐘 " + line.pts + " 分";
+  save(); page("<h2>" + (res[0] > res[1] ? "勝" : "敗") + "　" + res.join(" – ") + "</h2><p>vs " + name + "　你上場 " + Math.round(line.sec / 60) + " 分鐘：" + line.pts + " 分 " + line.reb + " 板 " + line.ast + " 助，評分 " + line.grade + "　成長點 +" + b.xp + "</p><div class=panel>" + b.msg + (b.moved ? "<br><b>角色變動：" + roleOf().name + "</b>" : "") + "</div>" + button("ok", "回生涯中心", true), { ok: hub });
+}
+const power = [0, 1, -3, 4, -1, 3], CLUBS0 = [null, { ...TEAM[1] }];
 function start(career) {
   if (saved(career) && !confirm("開始新比賽會覆蓋同模式的場中進度，繼續？"))
     return;
@@ -534,11 +590,16 @@ function start(career) {
   menu = false;
   done = false;
   clear();
-  g = new Game(minutes, career, false, [
-    0,
-    power[career ? career.round + 1 : 1],
-  ]);
-  g.away = teams[career ? career.round + 1 : 1];
+  let st = [0, power[1]], away = teams[1], kit = CLUBS0[1];
+  if (career) {
+    const L = career.league, f = fixture(L), dev = career.role === 0;
+    career.bench = !dev && career.role < 4; career.dev = dev;
+    if (dev) { const d = devFixture(L); st = [-4, -6]; away = d.name; kit = { name: "RISE", main: "#3b3f46", dark: "#24272c", trim: "#f2b33d" }; }
+    else { const o = L.clubs[f.opp]; st = [L.clubs[0].r, o.r]; away = o.name; kit = { name: o.en, main: o.main, dark: o.dark, trim: o.trim }; career.fix = { opp: f.opp, kind: f.kind }; }
+  }
+  Object.assign(TEAM[1], kit, { num: "#fff6e4" });
+  g = new Game(minutes, career, false, st);
+  g.away = away;
   queued = fx = null;
   lastCut = -99;
   seenClip = 0;
@@ -558,10 +619,11 @@ function* seasonRound(n) { // the other four clubs play out possession by posses
 }
 function finish() {
   if (done) return;
+  if (net.mode === "host") hostEnd(g);
   done = true; queued = null; fx = null; slowT = 0; reset(); frozen = true;
   const won = g.score[0] > g.score[1]; hud.hidden = true; ov.hidden = true;
   sfx.horn(); sfx.roar(won ? 1 : 0.6); setTimeout(() => sfx.roar(0.9), 900); boards(won ? "TIDE WINS" : "FINAL"); g.celebrate(0); cut();
-  finale = { t: 0, mvp: g.mvp, won, work: g.c ? seasonRound(c.round + 1) : null };
+  finale = { t: 0, mvp: g.mvp, won, work: null };
   cine.hidden = false; cine.classList.add("box"); $("final").innerHTML = (won ? "勝利" : "終場") + "　" + g.score.join(" – ") + "<small>" + teams[0] + "　vs　" + g.away + (g.q > 4 ? "　延長 " + (g.q - 4) : "") + "</small>"; $("final").hidden = false; $("skipcut").hidden = false;
 }
 function finaleTick(dt) {
@@ -574,15 +636,11 @@ function finaleTick(dt) {
 function settleUp() {
   const f = finale; finale = null; cine.classList.remove("box"); for (const k of ["mvp", "final", "skipcut"]) $(k).hidden = true; $("skipcut").textContent = "略過　▸"; $("big").classList.remove("go"); $("big").textContent = ""; wipe();
   if (!g.c) { removeMatch(false); return stats(true); }
-  let n = c.round + 1, u = g.u.s, xp = Math.max(1, Math.floor((g.grade - 45) / 8 + (u.pts + 2 * u.ast + u.dre + u.ore) / 6));
-  c.w[g.score[0] > g.score[1] ? 0 : n]++;
-  for (const w of f.res) c.w[w]++;
-  c.trust = Math.min(100, Math.max(0, c.trust + (u.sec > 0 ? Math.round((g.grade - 52) * 0.85) : 0)));
-  c.bench = c.trust < 50; c.xp += xp; c.chem = Math.round(g.chem);
-  (c.games ??= []).push({ season: c.season, name: g.away, score: g.score.join("–"), grade: g.grade, s: { ...u, sec: displaySeconds(g.P.filter((p) => !p.t)).get(g.u) } });
-  c.history.push(g.away + " " + g.score.join("–"));
-  g.reward = "成長點 +" + xp + "　信任 " + c.trust;
-  if (++c.round === 5) { g.reward += "　季末第 " + (1 + c.w.filter((v) => v > c.w[0]).length) + " 名"; c.season++; c.round = 0; c.w.fill(0); }
+  const u = g.u.s, L = c.league, sec = displaySeconds(g.P.filter((p) => !p.t)).get(g.u), dev = !!c.dev;
+  if (!dev) advance(L, [g.score[0], g.score[1]]); else advance(L, null);
+  const b = book({ grade: Math.round(g.grade), sec, pts: u.pts, ast: u.ast, reb: u.ore + u.dre, to: u.to, pm: u.pm, fg: u.fg, fga: u.fga, three: u.three, ta: u.ta, stl: u.stl, blk: u.blk, ft: u.ft, fta: u.fta, pf: u.pf }, g.score[0], g.score[1], g.away, dev);
+  c.chem = Math.round(g.chem);
+  g.reward = "成長點 +" + b.xp + "　" + (b.moved ? "角色變動：" + roleOf().name : roleOf().name) + "　" + b.msg;
   save(); removeMatch(true); stats(true);
 }
 function stats(end = false) {
@@ -734,6 +792,7 @@ function stats(end = false) {
 }
 function pause() {
   if (finale || review) return;
+  if (net.mode) { if (net.mode === "host") reset(); return page("<small>線上比賽進行中 · 房號 " + net.code + "</small><h2>" + g.score.join(" : ") + "</h2><p>線上比賽不會暫停" + (net.mode === "host" ? "。你是房主，離開會讓比賽結束；分頁切到背景時瀏覽器可能讓比賽變慢，請保持在前景。" : "。離開後由 AI 接手你的球員。") + "</p>" + button("cont", "回到比賽", true) + button("quit", "離開比賽"), { cont: resume, quit: () => { if (net.mode === "host") hostEnd(g); home(); } }); }
   if (menu || g.phase === "end") return;
   checkpoint();
   page(
@@ -800,6 +859,7 @@ function resume() {
   frozen = false;
   ov.hidden = true;
   hud.hidden = false;
+  setView(view, true); if (!look.live) faceCourt();
   last = performance.now();
   acc = 0;
   update();
@@ -832,20 +892,56 @@ function listen(dt) { // one-shot sounds come from state changes, so fast-forwar
   if ((stepAt -= dt) < 0) { stepAt = 0.16 + Math.random() * 0.3; if (g.A.some((p) => Math.abs((p.lastSpeed || 0) - Math.hypot(p.vx, p.vy)) > 0.12 && p.lastSpeed > 2)) sfx.squeak(); }
   murmur(Math.min(1, 0.12 + g.hype * 0.3 + (g.q >= 4 && g.time < 60 ? 0.25 : 0)), dt);
 }
-$("cam").onclick = () => {
-  g.rear = !g.rear;
-  cut();
-  reset();
-  g.flash("notice", g.rear ? "背後視角 · 向上進攻" : "轉播視角");
-};
+// ---------------------------------------------------------------- first person
+const VIEWS = ["fp", "tv", "rear"], VIEWNAME = { fp: "第一人稱", tv: "轉播視角", rear: "背後視角" };
+let view = "fp", lookAt = 0, sens = 0.0024;
+try { view = VIEWS.includes(localStorage.five05view) ? localStorage.five05view : "fp"; sens = +localStorage.five05sens || sens; } catch {}
+function setView(v, quiet) {
+  view = v; g.rear = v === "rear"; look.fp = v === "fp"; try { localStorage.five05view = v; } catch {}
+  if (v !== "fp" && document.pointerLockElement) document.exitPointerLock?.();
+  cut(); reset(); if (!quiet) g.flash("notice", VIEWNAME[v] + (v === "fp" ? (touch ? " · 右半邊拖曳轉頭" : " · 點畫面鎖定滑鼠轉頭") : ""));
+  $("aim").hidden = $("radar").hidden = v !== "fp"; $("cam").textContent = VIEWNAME[v];
+}
+function faceCourt(to) { // turn the head toward the play: the ball, or our basket when we have it
+  const u = g.u, b = to || (g.owner === u ? { x: g.dir(u.t) * 12.45, y: 0 } : g.ball);
+  look.yaw = Math.atan2(b.x - u.x, b.y - u.y); look.pitch = -0.14;
+}
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const anyKey = () => ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown"].some((k) => keys[k]) || Math.hypot(joy[0], joy[1]) > 0.2 || Math.hypot(pad.x, pad.y) > 0.2;
+function turn(dx, dy) { look.yaw = wrapA(look.yaw - dx); look.pitch = Math.max(-1.25, Math.min(0.95, look.pitch - dy)); lookAt = g.now; }
+function steer(dt) { // light assist: square up on shots and free throws, drift toward the ball when the player leaves the view alone
+  const u = g.u; if (view !== "fp" || !u.on || frozen) return;
+  const rimP = { x: g.dir(u.t) * 12.45, y: 0 }, shooting = u.act?.shot || (g.phase === "free" && g.ft === u) || (charge !== null && g.owner === u);
+  const to = shooting ? rimP : g.phase === "dead" && g.inbound === u ? { x: 0, y: 0 } : g.now - lookAt > 2.6 && g.owner !== u && Math.hypot(g.input?.x || 0, g.input?.y || 0) < 0.2 && !anyKey() ? g.ball : null; if (!to) return;
+  const want = Math.atan2(to.x - u.x, to.y - u.y), k = Math.min(1, dt * (shooting ? 7 : 1.3)); look.yaw = wrapA(look.yaw + wrapA(want - look.yaw) * k);
+  if (shooting) { const d = Math.hypot(to.x - u.x, to.y - u.y) || 1; look.pitch += (Math.atan2(3.05 - u.h * 0.94, d) * 0.8 - look.pitch) * k; }
+}
+const canvasEl = () => document.querySelector("canvas");
+document.addEventListener("mousemove", (e) => { if (document.pointerLockElement && view === "fp" && !frozen) turn(e.movementX * sens, e.movementY * sens); });
+document.addEventListener("pointerdown", (e) => { if (e.target === canvasEl() && e.pointerType === "mouse" && view === "fp" && !frozen && !menu && !document.pointerLockElement) canvasEl().requestPointerLock?.(); });
+let lookTouch = null;
+window.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" || view !== "fp" || frozen || lookTouch || e.target !== canvasEl() || e.clientX < innerWidth * 0.38) return; lookTouch = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+window.addEventListener("pointermove", (e) => { if (!lookTouch || e.pointerId !== lookTouch.id) return; turn((e.clientX - lookTouch.x) * 0.0065, (e.clientY - lookTouch.y) * 0.0055); lookTouch.x = e.clientX; lookTouch.y = e.clientY; });
+for (const k of ["pointerup", "pointercancel"]) window.addEventListener(k, (e) => { if (lookTouch?.id === e.pointerId) lookTouch = null; });
+function radar() {
+  const cv = $("radar"); if (cv.hidden) return; const x = cv.getContext("2d"), W = cv.width, H = cv.height, u = g.u, s = W / 32;
+  x.clearRect(0, 0, W, H); x.save(); x.translate(W / 2, H / 2); x.beginPath(); x.arc(0, 0, W / 2 - 1, 0, 7); x.fillStyle = "#04101ccc"; x.fill(); x.clip(); x.rotate(look.yaw + Math.PI);
+  x.translate(-u.x * s, -u.y * s); x.strokeStyle = "#ffffff55"; x.lineWidth = 1.2; x.strokeRect(-14 * s, -7.5 * s, 28 * s, 15 * s); x.beginPath(); x.moveTo(0, -7.5 * s); x.lineTo(0, 7.5 * s); x.stroke();
+  for (const sd of [-1, 1]) { x.beginPath(); x.arc(sd * 12.45 * s, 0, 6.75 * s, sd > 0 ? Math.PI / 2 : -Math.PI / 2, sd > 0 ? Math.PI * 1.5 : Math.PI / 2); x.stroke(); x.fillStyle = sd === g.dir(u.t) ? "#45f5cd" : "#ff7a52"; x.beginPath(); x.arc(sd * 12.45 * s, 0, 3, 0, 7); x.fill(); }
+  for (const p of g.A) { x.fillStyle = p === u ? "#ffffff" : p.t === u.t ? "#45f5cd" : "#ff6a3d"; x.beginPath(); x.arc(p.x * s, p.y * s, p === u ? 4.2 : 3.4, 0, 7); x.fill(); }
+  x.fillStyle = "#ffb03a"; x.beginPath(); x.arc(g.ball.x * s, g.ball.y * s, 2.4, 0, 7); x.fill(); x.restore();
+  x.fillStyle = "#fff"; x.beginPath(); x.moveTo(W / 2, H / 2 - 9); x.lineTo(W / 2 - 5, H / 2 + 1); x.lineTo(W / 2 + 5, H / 2 + 1); x.fill();
+}
+$("cam").onclick = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % 3]);
 function press(k, on) {
+  if (net.mode === "client") return netPress(k, on);
   if (frozen || !g.u.on) return;
   if (k === "run") {
     held = on;
     if (on) g.action("cross");
     return;
   }
-  if (k === "shoot" && on && g.phase === "live" && !g.off && g.owner !== g.u)
+  if (k === "shoot" && on && g.phase === "live" && g.off === g.u.t && g.owner !== g.u)
     return g.action("cut");
   if (k === "shoot") {
     if (on && g.phase === "free" && (g.ft !== g.u || g.wait <= 0.2)) return;
@@ -868,12 +964,14 @@ function press(k, on) {
 const pad = { x: 0, y: 0, b: [] };
 function stickNow() {
   let k = (code) => +!!keys[code], x = joy[0] + pad.x + k("KeyD") - k("KeyA") + k("ArrowRight") - k("ArrowLeft"), y = joy[1] + pad.y + k("KeyS") - k("KeyW") + k("ArrowDown") - k("ArrowUp");
-  if (g.rear) { const d = g.dir(0); [x, y] = [-d * y, d * x]; }
+  if (view === "fp" && look.on) { // forward is where you look
+    x -= k("ArrowRight") - k("ArrowLeft"); const f = -y, r = x, a = look.yaw; x = f * Math.sin(a) - r * Math.cos(a); y = f * Math.cos(a) + r * Math.sin(a);
+  } else if (g.rear) { const d = g.dir(0); [x, y] = [-d * y, d * x]; }
   return { x, y };
 }
 function gamepad() {
   const p = navigator.getGamepads?.()[0]; if (!p) { pad.x = pad.y = 0; return; }
-  const z = (v) => (Math.abs(v) > 0.18 ? v : 0); pad.x = z(p.axes[0] || 0); pad.y = z(p.axes[1] || 0);
+  const z = (v) => (Math.abs(v) > 0.18 ? v : 0); pad.x = z(p.axes[0] || 0); pad.y = z(p.axes[1] || 0); if (view === "fp" && (z(p.axes[2] || 0) || z(p.axes[3] || 0))) turn(z(p.axes[2]) * 0.05, z(p.axes[3]) * 0.035);
   [[0, "shoot"], [1, "pass"], [2, "play"], [5, "run"], [3, "time"]].forEach(([i, k]) => { const on = !!p.buttons[i]?.pressed; if (on !== !!pad.b[i]) { pad.b[i] = on; if (on) unlock(); press(k, on); } });
   const st = !!p.buttons[9]?.pressed; if (st && !pad.b[9]) frozen ? $("continue") && resume() : pause(); pad.b[9] = st; pad.guard = !!p.buttons[4]?.pressed || !!p.buttons[6]?.pressed;
 }
@@ -910,7 +1008,7 @@ window.onkeydown = window.onkeyup = (e) => {
   }
 };
 window.onblur = () => {
-  if (!frozen && !review) pause();
+  if (!frozen && !review && !net.mode) pause();
 };
 $("pause").onclick = pause;
 $("timeout").onclick = () => g.timeout(0);
@@ -993,7 +1091,7 @@ for (let n of [1, 2, 4, 8, 0])
 function update() {
   let u = g.u,
     s = u.s,
-    att = !g.off,
+    att = g.off === u.t,
     own = g.owner === u || (g.phase === "free" && g.ft === u);
   const tm = (t) => '<div class="tm ' + (t ? "a" : "h") + (g.off === t ? " on" : "") + '">' + (t ? "<strong>" + g.score[1] + "</strong>" + g.away.slice(0, 2) + "<i></i>" : "<i></i>" + teams[0].slice(0, 2) + "<strong>" + g.score[0] + "</strong>") + "</div>",
     clock = g.time < 60 ? g.time.toFixed(1) : fmt(Math.ceil(g.time));
@@ -1001,7 +1099,7 @@ function update() {
   $("restBtn").textContent = g.rest ? "取消休息" : "休息"; $("restBtn").hidden = !u.on; $("demand").hidden = !g.canDemand() || g.demand;
   const tk = $("talk"); tk.hidden = !(g.talk && g.talk.end > g.now); if (!tk.hidden) { const [x, y] = project(g.P[g.talk.i]); tk.style.left = x + "px"; tk.style.top = y - 46 + "px"; tk.textContent = g.talk.text; }
   $("toast").textContent =
-    (g.rear ? "進攻 ↑" : g.dir(0) > 0 ? "進攻 →" : "← 進攻") +
+    (view === "fp" ? "" : g.rear ? "進攻 ↑" : g.dir(0) > 0 ? "進攻 →" : "← 進攻") +
     "　" +
     (g.until > g.now
       ? g.note
@@ -1050,7 +1148,7 @@ function update() {
     ";width:" +
     u.burst * 100 +
     '%"></span></i>';
-  $("bench").hidden = u.on;
+  $("bench").hidden = u.on || !!net.mode; $("timeout").hidden = !!net.mode; if (net.mode) $("restBtn").hidden = true; radar(); $("aim").hidden = view !== "fp" || !look.on;
   $("touch").hidden = !touch || !u.on;
   let names = [
     own ? "投籃" : att ? (g.phase === "live" ? "空切" : "爭板") : "封阻",
@@ -1094,7 +1192,7 @@ function update() {
         "%)";
       $("needle").style.marginLeft = Math.min(98, 100 * t) + "%";
     } else {
-      let [x, y] = project(u),
+      let [x, y] = view === "fp" && look.on ? [innerWidth * 0.5 + 40, innerHeight * 0.55] : project(u),
         el = $("arc");
       el.style.left = Math.max(30, Math.min(innerWidth - 30, x + 43)) + "px";
       el.style.top = Math.max(48, Math.min(innerHeight - 49, y - 18)) + "px";
@@ -1115,19 +1213,21 @@ function tick(now) {
   let dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now; gamepad();
   if (review) return showPlay(dt);
   if (finale) return finaleTick(dt);
+  if (net.mode === "client") return guestTick(now, dt);
   let scale = 1;
-  if (!frozen && !document.hidden && !(touch && portrait)) {
-    const st = stickNow();
-    g.input = { x: st.x, y: st.y, run: held || keys.ShiftLeft, guard: keys.KeyF || pad.guard || (pads[1].classList.contains("active") && g.off === 1) };
+  if ((!frozen || net.mode === "host") && !document.hidden && !(touch && portrait)) {
+    if (view === "fp") { const t = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0); if (t) turn(t * dt * 2.6, 0); steer(dt); }
+    const st = stickNow(), fp = view === "fp" && look.on;
+    g.input = { x: st.x, y: st.y, run: held || keys.ShiftLeft, guard: keys.KeyF || pad.guard || (pads[1].classList.contains("active") && g.off === 1), ...(fp ? { yaw: look.yaw, ax: Math.sin(look.yaw), ay: Math.cos(look.yaw) } : {}) };
     // hit-stop: time nearly freezes, then eases back to full speed
     if (slowT > 0) { slowT -= dt; scale = slowT > 0.14 ? 0.14 : slowT > 0 ? 0.14 + 0.86 * (1 - slowT / 0.14) : 1; }
     if (fx?.punch && (fx.punch.t += dt) > fx.punch.d) fx = null;
     acc += g.skip ? 6 : dt * g.speed * scale;
     while (acc >= 1 / 60) {
-      let was = g.u.on; g.step(1 / 60); tape.sample(g, g.skip ? 0.07 : 0.032); acc -= 1 / 60;
+      let was = g.u.on; if (net.mode === "host") g.u.charging = g.charging; g.step(1 / 60); tape.sample(g, g.skip ? 0.07 : 0.032); acc -= 1 / 60; if (net.mode === "host") hostSend(g);
       if (g.clip && g.clip.id !== seenClip) { seenClip = g.clip.id; if (!g.skip && g.speed === 1 && g.phase !== "end") onPlay(g.clip); }
       if (g.phase === "end") { finish(); break; }
-      if (was !== g.u.on) { reset(); acc = 0; break; }
+      if (was !== g.u.on) { reset(); acc = 0; if (g.u.on) faceCourt(); break; }
       // Benched with the game on the line: stop the fast-forward so the player can ask back in.
       if (g.skip && !g.critical && g.q >= 4 && g.canDemand() && Math.abs(g.score[0] - g.score[1]) <= 10) { g.critical = true; g.skip = false; g.speed = 1; g.msg("決勝時刻 · 可請戰上場"); acc = 0; break; }
     }
@@ -1140,6 +1240,15 @@ function tick(now) {
   if (!frozen || menu) render(g, dt * (menu ? 1 : g.speed) * scale, menu, fx, dt);
 }
 
+function guestTick(now, dt) {
+  if (!frozen && !document.hidden) {
+    if (view === "fp") { const t = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0); if (t) turn(t * dt * 2.6, 0); steer(dt); }
+    const st = stickNow(), fp = view === "fp" && look.on, inp = { x: st.x, y: st.y, run: held || keys.ShiftLeft, guard: keys.KeyF || pad.guard || (pads[1].classList.contains("active") && g.off !== g.u.t) };
+    sendInput(inp, fp ? look.yaw : undefined); const was = g.u.on; clientFrame(dt); if (was !== g.u.on && g.u.on) faceCourt();
+    listen(dt); if (now - paint > 80 || charge !== null) { update(); paint = now; }
+  }
+  render(g, dt, false, null, dt);
+}
 let portrait = false;
 function viewport() {
   const vp = window.visualViewport,
@@ -1191,5 +1300,5 @@ document.addEventListener("visibilitychange", () => {
 viewport();
 ready.catch(() => {}).then(() => { home(); requestAnimationFrame(loop); });
 // Hooks for automated checks; harmless in play.
-window.__five = { get g() { return g; }, set g(v) { g = v; }, tick, gfx, gpu, debug, render, get tape() { return tape; }, get state() { return { menu, frozen, done, review: !!review, finale: finale && finale.t, queued }; }, finish, playReel, resume, stop() { halted = true; }, go() { if (halted) { halted = false; last = performance.now(); requestAnimationFrame(loop); } } };
+window.__five = { get g() { return g; }, set g(v) { g = v; }, tick, gfx, gpu, debug, render, get tape() { return tape; }, get state() { return { menu, frozen, done, review: !!review, finale: finale && finale.t, queued }; }, finish, playReel, resume, setView, look, net, keys, press, stop() { halted = true; }, go() { if (halted) { halted = false; last = performance.now(); requestAnimationFrame(loop); } } };
 

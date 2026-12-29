@@ -1,0 +1,47 @@
+{
+  "harborleague": {
+    "open": {
+      ".read": "auth != null",
+      ".indexOn": [
+        "created"
+      ],
+      "$code": {
+        ".write": "auth != null && $code.matches(/^[0-9]{6}$/) && (!data.exists() || data.child('host').val() === auth.uid)",
+        ".validate": "!newData.exists() || (newData.child('host').val() === auth.uid && newData.child('name').isString() && newData.child('name').val().length <= 12)"
+      }
+    },
+    "rooms": {
+      "$code": {
+        ".read": "auth != null && $code.matches(/^[0-9]{6}$/)",
+        ".write": "auth != null && !newData.exists() && data.child('meta/host').val() === auth.uid",
+        "meta": {
+          ".write": "auth != null && $code.matches(/^[0-9]{6}$/) && (!data.exists() || data.child('host').val() === auth.uid)",
+          ".validate": "!newData.exists() || (newData.child('host').val() === auth.uid && newData.child('len').isNumber() && newData.child('len').val() <= 12)"
+        },
+        "seats": {
+          "$seat": {
+            ".write": "auth != null && $seat.matches(/^[0-9]$/) && root.child('harborleague/rooms').child($code).child('meta').exists() && ((!data.exists() && newData.child('uid').val() === auth.uid) || data.child('uid').val() === auth.uid || root.child('harborleague/rooms').child($code).child('meta/host').val() === auth.uid)",
+            ".validate": "!newData.exists() || (newData.child('uid').val() === auth.uid && newData.child('name').isString() && newData.child('name').val().length <= 12)"
+          }
+        },
+        "snap": {
+          ".write": "auth != null && root.child('harborleague/rooms').child($code).child('meta/host').val() === auth.uid",
+          ".validate": "newData.child('d').isString() && newData.child('d').val().length < 24000"
+        },
+        "inp": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('harborleague/rooms').child($code).child('meta').exists()"
+          }
+        },
+        "ev": {
+          "$uid": {
+            ".write": "auth != null && (auth.uid === $uid || root.child('harborleague/rooms').child($code).child('meta/host').val() === auth.uid)",
+            "$id": {
+              ".validate": "newData.child('k').isString() && newData.child('k').val().length < 12"
+            }
+          }
+        }
+      }
+    }
+  }
+}

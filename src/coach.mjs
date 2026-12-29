@@ -40,8 +40,10 @@ export function plan(g, t, lock) {
       2.6,
     );
     let budget = (star ? [34, 32, 33, 30, 29] : [16, 12, 17, 19, 18])[p.j];
-    if (p === g.u && g.c?.bench)
-      budget = 12 + Math.min(6, (g.c.trust || 0) * 0.12);
+    if (p === g.u && g.c && g.c.role !== undefined && !g.c.dev)
+      budget = [0, 6, 15, 23, 30, 35][g.c.role] + clamp(g.c.form || 0, -1.5, 1.5) * 1.5;
+    else if (p === g.u && g.c?.dev) budget = 32;
+    else if (p === g.u && g.c?.bench) budget = 12 + Math.min(6, (g.c.trust || 0) * 0.12);
     let target = clamp(budget + form * 1.85, 9, 39) / 48;
     let debt = clamp(
       (elapsed * target - s.sec) / (Math.max(0.12, scale) * 24),
@@ -81,6 +83,7 @@ export function plan(g, t, lock) {
       value += p.on ? 12 : -12;
     if (!p.on && p.restUntil > elapsed) value -= 50;
     if (p === lock) value += 1e5;
+    if (p.ctl) value += 1e5; // people online never get subbed off
     if (s.pf >= 6) value -= 1e6;
     if (requested && p === g.u && p !== lock) value -= 1e4;
     return value;
